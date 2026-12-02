@@ -62,6 +62,7 @@ The repository ships one starter list: about 4,700 US public companies from SEC 
 - Model API: about $4 to $11 a month at a typical 20 to 60 scored postings a day, a little over half a cent a posting (the scoring prompt is cached between calls). Conservative high: about $24 in the first month if you load the entire starter list unfiltered, because every board's existing postings get scored once; a daily ceiling on model calls spreads that over the first weeks, and after that it settles to the typical range.
 - GitHub Actions: three short fetch runs and one digest run a day; within the free tier for a private repository.
 - Adzuna, RapidAPI's free tier, USAJOBS, Gmail and Google Sheets: free at this volume.
+- cron-job.org, for on-time delivery: free.
 
 `python main.py calibrate` prints the measured cost per call for your profile and model, and `profile.yaml` has a per-run cap on scoring calls so a large new company list cannot produce a surprise bill.
 
@@ -70,7 +71,7 @@ The repository ships one starter list: about 4,700 US public companies from SEC 
 ## Limits
 
 - Built and tested for the United States. The location model uses an offline US places file; another country needs that file rebuilt from GeoNames (`tools/build_us_places.py` is the starting point) and has not been tried.
-- Delivery time depends on GitHub's scheduler: scheduled runs are often hours late, and sometimes a slot is skipped; the optional external trigger (setup guide, phase 7) makes it on time. Without it, the schedule fires hours early so most digests still arrive by the set time, not all.
+- Delivery time: by default the runs are started by GitHub's own scheduler, which needs no setup but has been starting them hours late, and sometimes skips one; the schedule fires hours early so most digests still arrive by the set time, not all. The recommended fix is `python main.py trigger-setup` (setup guide, phase 7, about 10 minutes, free): cron-job.org starts each run on time and GitHub's late runs are skipped.
 - No source that requires a login. LinkedIn is covered through its alert emails.
 
 ## Privacy and data

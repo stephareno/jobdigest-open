@@ -142,7 +142,7 @@ footer { margin-top: 40px; color: var(--muted); font-size: 13px; }
     <div class="phase"><div class="n">Phase 4</div><div class="t">Filters</div><div class="d">Where and how you'll work, what you'd never do, your pay floor.</div></div>
     <div class="phase"><div class="n">Phase 5</div><div class="t">Ranking</div><div class="d">The role you want in your own words; your profile.yaml is written.</div></div>
     <div class="phase"><div class="n">Phase 6</div><div class="t">Calibrate</div><div class="d">Real postings, ranked; adjust until the top five are right.</div></div>
-    <div class="phase"><div class="n">Phase 7</div><div class="t">Dry run and delivery</div><div class="d">One test email, then enable the schedule.</div></div>
+    <div class="phase"><div class="n">Phase 7</div><div class="t">Dry run and delivery</div><div class="d">One test email, enable the schedule, then make it on time.</div></div>
   </div>
 </section>
 
@@ -153,12 +153,13 @@ footer { margin-top: 40px; color: var(--muted); font-size: 13px; }
       <li>Conservative high: about $24 in the first month if you load the entire starter list unfiltered, because every board's existing postings get scored once; the per-run cap and daily ceiling spread that over the first weeks. After that it settles to the typical range.</li>
       <li>GitHub Actions: within the free tier for a private repository.</li>
       <li>Adzuna, RapidAPI, USAJOBS, Gmail, Google Sheets: free at this volume.</li>
+      <li>cron-job.org, which starts the runs on time: free.</li>
     </ul></div>
     <div class="card"><h4>What it doesn't do</h4><ul>
       <li>Apply, write, or contact anyone.</li>
       <li>Countries other than the US, without rebuilding the places file.</li>
       <li>Sources that need a login. LinkedIn is covered through its alert emails.</li>
-      <li>Arrive on time on GitHub's schedule alone: scheduled runs are often hours late, and sometimes a slot is skipped; the optional external trigger (setup guide, phase 7) makes it on time.</li>
+      <li>Arrive on time on GitHub's schedule alone. That is the default and needs no setup, but its runs have been starting hours late, and sometimes one is skipped. The recommended fix is one command, <code>python main.py trigger-setup</code> (setup guide, phase 7, about 10 minutes, free): cron-job.org starts each run on time.</li>
     </ul></div>
     <div class="card"><h4>The model</h4><p>Built and calibrated on Claude via the Anthropic API, which it requires today. All model calls go through one module; OpenAI-compatible endpoints are the first item on the public roadmap.</p></div>
     <div class="card"><h4>Privacy and data</h4><ul><li>The model provider receives your profile's scoring text and each posting's text, plus text from the website of each company on a digest card and, weekly, your notes on roles you declined.</li><li>The Google Sheet and Gmail are your own accounts. The LinkedIn reader opens one label, read-only, and, if page fetching is on, LinkedIn receives requests for each job page from the runner's address.</li><li>Status tracking, off by default, reads the last 14 days of your inbox read-only and sends the model only messages from others that name a company in your Sheet.</li><li>Your searches go to the job sources you turn on.</li></ul><p>Nothing is sent anywhere else: no server, analytics or telemetry of this project's.</p></div>

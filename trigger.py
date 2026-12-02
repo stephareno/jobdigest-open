@@ -1,13 +1,17 @@
-# trigger.py — REV-11: on-time runs through an external scheduler
+# trigger.py — on-time runs through an external scheduler (REV-11, REV-12)
 #
 # GitHub's scheduler starts this repository's cron lines hours late (2 to 11 h
-# observed in November 2026) and sometimes skips one. An external scheduler
-# (cron-job.org, or a Google Apps Script time-driven trigger) can instead call
-# the workflow_dispatch API at the right minute with inputs.scheduled=true.
-# The cron lines stay as the fallback: when both fire for one slot, the second
-# finds nothing new.
+# observed in November 2026) and sometimes skips one. cron-job.org (free) can
+# instead call the workflow_dispatch API at the right minute with
+# inputs.scheduled=true.
 #
-#   python main.py trigger-setup     # the HTTP calls and the two setup recipes
+#   python main.py trigger-setup             # create or update the five jobs, set EXTERNAL_TRIGGER=true
+#   python main.py trigger-setup --dry-run   # print them; no API calls
+#   python main.py trigger-setup --remove    # unset EXTERNAL_TRIGGER, delete the jobs
+#
+# GitHub's cron lines stay in the workflows as the zero-setup fallback. With
+# the repository variable EXTERNAL_TRIGGER=true each workflow's slot job skips
+# the runs they start; workflow_dispatch runs are never skipped.
 #
 # Three kinds of run (RUN_KIND, set by the workflows):
 #   schedule  a cron line started it
@@ -26,10 +30,8 @@ ROOT = Path(__file__).resolve().parent
 WORKFLOW_DIR = ROOT / ".github" / "workflows"
 
 RUN_KINDS = ("schedule", "trigger", "manual")
-TOKEN_PLACEHOLDER = "<YOUR_GITHUB_TOKEN>"
-API_VERSION = "2022-11-28"
 LAG_WARN_MINUTES = 60
-LAG_WARNING = "GitHub's scheduler is late; see python main.py trigger-setup"
+LAG_WARNING = "GitHub's scheduler is late; python main.py trigger-setup sets up on-time runs"
 
 
 def run_kind(env=None):
@@ -76,7 +78,42 @@ def clock_shard(shard_state, now, slots_utc):
     return min(candidates, key=lambda i: (last.get(str(i), ""), i))
 
 
-# --- trigger-setup ---------------------------------------------------------------
+# --- trigger-setup (REV-12) ------------------------------------------------------
+#
+# Five cron-job.org jobs, derived from the profile, each a POST to a workflow's
+# dispatch endpoint with scheduled=true. Once they exist the repository
+# variable EXTERNAL_TRIGGER=true makes each workflow's slot job skip the runs
+# GitHub's own scheduler starts; unset, those runs go ahead as before (the
+# zero-setup fallback). The two keys are read from the environment and are
+# never printed:
+#   CRONJOB_API_KEY    cron-job.org > Settings > API > Create API key
+#   GH_DISPATCH_TOKEN  a fine-grained GitHub token for this repository only,
+#                      Actions: Read and write; cron-job.org stores it in the
+#                      jobs' Authorization header.
+
+CRONJOB_API = "https://api.cron-job.org"
+KEY_VARS = ("CRONJOB_API_KEY", "GH_DISPATCH_TOKEN")
+VARIABLE = "EXTERNAL_TRIGGER"
+JOB_PREFIX = "JDA"
+# Fetch runs: the first this long before the digest (it takes the once-a-day
+# sources, so they are two hours old at most when the digest reads the queue),
+# then every FETCH_EVERY_MINUTES.
+FETCH_LEAD_MINUTES = 120
+FETCH_EVERY_MINUTES = 8 * 60
+FETCH_RUNS = 3
+# With no delivery.weekly_summary_time_local: Saturday, this long after the digest time.
+WEEKLY_DEFAULT_DAY = "Saturday"
+WEEKLY_AFTER_DIGEST_MINUTES = 60
+# cron-job.org: job creation is limited to 5 a minute (1 a second); the rest to 5 a second.
+CREATE_INTERVAL_SECS = 13
+CALL_INTERVAL_SECS = 0.25
+BODY = '{"ref": "main", "inputs": {"scheduled": "true"}}'
+DAY = 24 * 60
+
+
+class TriggerError(Exception):
+    """A step of trigger-setup failed; the message says which and what to do."""
+
 
 def repo_slug(run=subprocess.run):
     """owner/repo from GITHUB_REPOSITORY or the git remote origin, else a placeholder."""
@@ -92,30 +129,51 @@ def repo_slug(run=subprocess.run):
     return "OWNER/REPO"
 
 
+def _hhmm(text):
+    h, m = (int(x) for x in text.split(":"))
+    return h * 60 + m
+
+
 def _fmt(minutes):
     return f"{minutes // 60:02d}:{minutes % 60:02d}"
 
 
-def _local_of_utc(hour, minute, tz, on):
-    """HH:MM local for HH:MM UTC on date `on`."""
-    t = datetime(on.year, on.month, on.day, hour, minute, tzinfo=timezone.utc).astimezone(tz)
-    return f"{t:%H:%M}"
+def fetch_minutes(delivery):
+    """Local minutes past midnight of the fetch runs, first (the daily-sources
+    run) first: digest - 2 h, then every 8 h."""
+    first = (_hhmm(delivery["digest_time_local"]) - FETCH_LEAD_MINUTES) % DAY
+    return [(first + i * FETCH_EVERY_MINUTES) % DAY for i in range(FETCH_RUNS)]
 
 
-def jobs(delivery, lead_minutes, slots_utc):
-    """The calls an external scheduler makes: [{name, workflow, when, days, tz}].
-    The digest and weekly summary run in the profile's zone; the fetch slots in
-    UTC, the times fetch.yml and the daily-source rule use."""
+def trigger_jobs(delivery):
+    """The five jobs, in the profile's zone: [{title, workflow, minutes, days, tz}].
+    days are CRON_DAYS names, Sunday first."""
     import schedule
-    s = schedule.slots(delivery, lead_minutes)
     tz = delivery["timezone"]
-    out = [{"name": "digest", "workflow": "daily.yml", "when": _fmt(s["digest"].minutes),
-            "days": list(s["digest"].days), "tz": tz}]
-    for h, m in slots_utc:
-        out.append({"name": f"fetch {h:02d}:{m:02d} UTC", "workflow": "fetch.yml", "when": f"{h:02d}:{m:02d}",
-                    "days": list(schedule.CRON_DAYS), "tz": "UTC"})
-    out.append({"name": "weekly summary", "workflow": "weekly_summary.yml", "when": _fmt(s["weekly"].minutes),
-                "days": list(s["weekly"].days), "tz": tz})
+    digest = _hhmm(delivery["digest_time_local"])
+    weekly_at = delivery.get("weekly_summary_time_local")
+    weekly = _hhmm(weekly_at) if weekly_at else (digest + WEEKLY_AFTER_DIGEST_MINUTES) % DAY
+    every_day = list(schedule.CRON_DAYS)
+    out = [{"title": f"{JOB_PREFIX} digest", "workflow": "daily.yml", "minutes": digest,
+            "days": [d for d in schedule.CRON_DAYS if d in delivery["digest_days"]], "tz": tz}]
+    for i, at in enumerate(fetch_minutes(delivery), 1):
+        out.append({"title": f"{JOB_PREFIX} fetch {i}", "workflow": "fetch.yml", "minutes": at,
+                    "days": every_day, "tz": tz})
+    out.append({"title": f"{JOB_PREFIX} weekly", "workflow": "weekly_summary.yml", "minutes": weekly,
+                "days": [delivery.get("weekly_summary_day") or WEEKLY_DEFAULT_DAY], "tz": tz})
+    return out
+
+
+def fetch_slots_utc(delivery, now):
+    """fetch_minutes as (hour, minute) UTC on the local date of UTC datetime
+    `now`: what a by-clock fetch run (fetch.yml dispatched by the trigger)
+    compares its start time with. The first is the daily-sources slot."""
+    tz = ZoneInfo(delivery["timezone"])
+    day = now.replace(tzinfo=timezone.utc).astimezone(tz).date()
+    out = []
+    for m in fetch_minutes(delivery):
+        t = datetime(day.year, day.month, day.day, m // 60, m % 60, tzinfo=tz).astimezone(timezone.utc)
+        out.append((t.hour, t.minute))
     return out
 
 
@@ -123,131 +181,233 @@ def dispatch_url(repo, workflow):
     return f"https://api.github.com/repos/{repo}/actions/workflows/{workflow}/dispatches"
 
 
-BODY = '{"ref": "main", "inputs": {"scheduled": "true"}}'
+def _wdays(days):
+    import schedule
+    return [-1] if len(days) == 7 else [schedule.CRON_DAYS.index(d) for d in days]
+
+
+def job_payload(job, repo, token):
+    """The cron-job.org DetailedJob for one job (docs.cron-job.org/rest-api.html)."""
+    return {"url": dispatch_url(repo, job["workflow"]), "enabled": True, "saveResponses": True,
+            "title": job["title"], "requestMethod": 1,           # 1 = POST
+            "schedule": {"timezone": job["tz"], "expiresAt": 0, "hours": [job["minutes"] // 60],
+                         "minutes": [job["minutes"] % 60], "mdays": [-1], "months": [-1],
+                         "wdays": _wdays(job["days"])},
+            "extendedData": {"headers": {"Authorization": f"Bearer {token}",
+                                         "Accept": "application/vnd.github+json",
+                                         "Content-Type": "application/json"},
+                             "body": BODY}}
+
+
+def next_run(job, now):
+    """The next local datetime after UTC datetime `now` that `job` fires at."""
+    import schedule
+    tz = ZoneInfo(job["tz"])
+    local = now.replace(tzinfo=timezone.utc).astimezone(tz)
+    for i in range(8):
+        d = local.date() + timedelta(days=i)
+        t = datetime(d.year, d.month, d.day, job["minutes"] // 60, job["minutes"] % 60, tzinfo=tz)
+        if t > local and schedule.CRON_DAYS[(t.weekday() + 1) % 7] in job["days"]:
+            return t
+    return None
 
 
 def _days_text(days):
-    import schedule
     if len(days) == 7:
         return "every day"
-    return ", ".join(d for d in schedule.CRON_DAYS if d in days)
+    if len(days) == 1:
+        return days[0]
+    return f"{days[0][:3]}-{days[-1][:3]}" if _consecutive(days) else ", ".join(d[:3] for d in days)
 
 
-def apps_script(repo, delivery, lead_minutes, slots_utc):
+def _consecutive(days):
     import schedule
-    s = schedule.slots(delivery, lead_minutes)
-    js_days = lambda days: "[" + ", ".join(str(schedule.CRON_DAYS.index(d)) for d in days) + "]"
-    return f"""// Job digest on-time trigger (REV-11). Runs once an hour; dispatches what is due.
-// Script Properties: GITHUB_TOKEN = the fine-grained token. Days: 0 = Sunday.
-const REPO = '{repo}', TZ = '{delivery["timezone"]}';
-const DIGEST = {{hour: {s["digest"].minutes // 60}, days: {js_days(s["digest"].days)}}};   // local
-const WEEKLY = {{hour: {s["weekly"].minutes // 60}, days: {js_days(s["weekly"].days)}}};   // local
-const FETCH_UTC_HOURS = [{", ".join(str(h) for h, _ in slots_utc)}];
-
-function tick() {{
-  const now = new Date();
-  const day = Number(Utilities.formatDate(now, TZ, 'u')) % 7, hour = Number(Utilities.formatDate(now, TZ, 'H'));
-  if (FETCH_UTC_HOURS.includes(now.getUTCHours())) dispatch('fetch.yml');
-  if (hour === DIGEST.hour && DIGEST.days.includes(day)) dispatch('daily.yml');
-  if (hour === WEEKLY.hour && WEEKLY.days.includes(day)) dispatch('weekly_summary.yml');
-}}
-
-function dispatch(workflow) {{
-  const token = PropertiesService.getScriptProperties().getProperty('GITHUB_TOKEN');
-  const res = UrlFetchApp.fetch('https://api.github.com/repos/' + REPO + '/actions/workflows/' + workflow + '/dispatches', {{
-    method: 'post', contentType: 'application/json', muteHttpExceptions: true,
-    headers: {{Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json'}},
-    payload: JSON.stringify({{ref: 'main', inputs: {{scheduled: 'true'}}}})}});
-  if (res.getResponseCode() !== 204) throw new Error(workflow + ': HTTP ' + res.getResponseCode() + ' ' + res.getContentText());
-}}"""
+    idx = [schedule.CRON_DAYS.index(d) for d in days]
+    return idx == list(range(idx[0], idx[0] + len(idx)))
 
 
-def setup_text(delivery, lead_minutes, slots_utc, repo, today=None):
-    tz = ZoneInfo(delivery["timezone"])
-    today = today or datetime.now(timezone.utc).date()
-    calls = jobs(delivery, lead_minutes, slots_utc)
-    lines = [
-        "On-time delivery: an external trigger for the digest and fetch (REV-11)",
-        "",
-        "GitHub starts this repository's cron lines hours late and sometimes skips one. An external",
-        "scheduler can start each run on time instead, through GitHub's workflow_dispatch API. The",
-        "cron lines stay as the fallback; if both start the same slot, the second finds nothing new.",
-        "",
-        "1. The token (you create it; it lives only in the scheduler)",
-        "   GitHub > Settings > Developer settings > Personal access tokens > Fine-grained tokens >",
-        "   Generate new token:",
-        f"     Repository access: Only select repositories > {repo}",
-        "     Permissions: Repository permissions > Actions: Read and write. Nothing else.",
-        "     Expiration: one year (set a reminder to replace it).",
-        "   Paste it only into the scheduler below. Never commit it, never add it to GitHub Secrets",
-        "   or .env: the workflows do not need it.",
-        "",
-        "2. The calls",
-        "   Every call is the same request to a different workflow:",
-        f"     Method:  POST",
-        f"     URL:     https://api.github.com/repos/{repo}/actions/workflows/<workflow>/dispatches",
-        f"     Headers: Authorization: Bearer {TOKEN_PLACEHOLDER}",
-        f"              Accept: application/vnd.github+json",
-        f"     Body:    {BODY}",
-        "   GitHub answers 204 No Content when the run is queued.",
-        "",
-    ]
-    width = max(len(c["name"]) for c in calls)
-    for c in calls:
-        local = ""
-        if c["tz"] == "UTC":
-            h, m = (int(x) for x in c["when"].split(":"))
-            winter = _local_of_utc(h, m, tz, today.replace(month=1, day=15))
-            summer = _local_of_utc(h, m, tz, today.replace(month=7, day=15))
-            local = f" ({winter}{'' if winter == summer else ' or ' + summer} {delivery['timezone']})"
-        lines.append(f"   {c['name']:<{width}}  {c['when']} {c['tz']}{local}, {_days_text(c['days'])}")
-        lines.append(f"   {'':<{width}}  POST {dispatch_url(repo, c['workflow'])}")
-    lines += [
-        "",
-        f"   The digest call is delivery.digest_time_local ({delivery['digest_time_local']}) minus "
-        f"config.CRON_LEAD_MINUTES ({lead_minutes} min).",
-        "   The fetch calls are in UTC so they match fetch.yml and the once-a-day sources rule; an",
-        "   on-time fetch takes the startup slot for its time of day.",
-        "",
-        "3. Option A (default): cron-job.org, free",
-        "   Sign up at https://cron-job.org, then for each line above: Create cronjob.",
-        "     Title:     job digest: <name>",
-        "     URL:       the POST URL for that line",
-        "     Schedule:  Custom; the time and days for that line; Time zone: the zone shown",
-        "                (UTC for the three fetch jobs)",
-        "     Advanced > Request method: POST",
-        f"     Advanced > Headers: Authorization = Bearer <the token>; Accept = application/vnd.github+json",
-        f"     Advanced > Request body: {BODY}",
-        "     Save, then Test run on the fetch job once: GitHub > Actions should show a",
-        "     Job Fetch run named \"(external trigger)\".",
-        f"   That is {len(calls)} jobs. cron-job.org runs them within a minute and keeps a history of each answer.",
-        "",
-        "4. Option B: Google Apps Script, free",
-        "   https://script.google.com > New project, paste the script below.",
-        "   Project Settings > Script Properties > Add: GITHUB_TOKEN = the token.",
-        "   Triggers > Add Trigger: function tick, time-driven, hour timer, every hour.",
-        "   Apps Script picks the minute within each hour, so runs land up to an hour after the",
-        f"   times above; the digest's {lead_minutes}-minute lead absorbs that.",
-        "",
-    ]
-    lines += ["   " + l if l else "" for l in apps_script(repo, delivery, lead_minutes, slots_utc).splitlines()]
-    lines += [
-        "",
-        "5. Check it",
-        "   The next digest run shows in GitHub > Actions as event workflow_dispatch, named",
-        "   \"Job Digest Agent (external trigger)\", and its log prints",
-        "   \"[Run] scheduled run (external trigger)\". python main.py doctor reports GitHub's lag.",
-    ]
-    return "\n".join(lines) + "\n"
+def jobs_text(jobs, nexts):
+    """One line per job: title, workflow, time, days, next run (local datetimes or None)."""
+    width = max(len(j["title"]) for j in jobs)
+    sched = [f"{_fmt(j['minutes'])} {j['tz']}, {_days_text(j['days'])}" for j in jobs]
+    swidth = max(len(x) for x in sched)
+    lines = []
+    for j, s, nxt in zip(jobs, sched, nexts):
+        when = f"{nxt:%a %d %b %H:%M %Z}" if nxt else "not scheduled"
+        lines.append(f"  {j['title']:<{width}}  {j['workflow']:<18}  {s:<{swidth}}  next: {when}")
+    return "\n".join(lines)
+
+
+def dry_run_text(delivery, repo, now=None):
+    now = now or datetime.utcnow()
+    jobs = trigger_jobs(delivery)
+    return "\n".join([
+        f"trigger-setup --dry-run: nothing is sent to cron-job.org or GitHub.",
+        f"Would create or update {len(jobs)} cron-job.org jobs for {repo}, then set the repository",
+        f"variable {VARIABLE}=true so GitHub's own scheduled runs are skipped:",
+        jobs_text(jobs, [next_run(j, now) for j in jobs]),
+        "Each job:",
+        f"  POST {dispatch_url(repo, '<workflow>')}",
+        "  Headers: Authorization: Bearer <GH_DISPATCH_TOKEN>, Accept: application/vnd.github+json,",
+        "           Content-Type: application/json",
+        f"  Body:    {BODY}",
+        "  Enabled, responses saved.",
+    ]) + "\n"
+
+
+def _api(method, path, key, body=None, opener=None):
+    import json
+    import urllib.error
+    import urllib.request
+    req = urllib.request.Request(CRONJOB_API + path, method=method,
+                                 data=None if body is None else json.dumps(body).encode(),
+                                 headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+    try:
+        with (opener or urllib.request.urlopen)(req, timeout=30) as r:
+            raw = r.read()
+    except urllib.error.HTTPError as e:
+        why = {401: "the API key was refused: check CRONJOB_API_KEY (cron-job.org > Settings > API)",
+               403: "the API key may not do this, or this address is not on the key's IP allow list",
+               404: "no such job", 409: "conflict", 429: "rate or daily limit reached: wait and run again"}
+        raise TriggerError(f"cron-job.org {method} {path}: HTTP {e.code}, {why.get(e.code, 'see cron-job.org')}") from None
+    except OSError as e:
+        raise TriggerError(f"cron-job.org {method} {path}: no answer ({type(e).__name__})") from None
+    return json.loads(raw) if raw.strip() else {}
+
+
+def _gh(args, run=subprocess.run):
+    env = {k: v for k, v in os.environ.items() if k not in KEY_VARS}
+    try:
+        return run(["gh", *args], cwd=ROOT, capture_output=True, text=True, timeout=30,
+                   env=dict(env, GH_PROMPT_DISABLED="1"))
+    except FileNotFoundError:
+        raise TriggerError("gh (the GitHub CLI) is not installed: brew install gh, then gh auth login") from None
+
+
+def _keys(environ=None):
+    environ = os.environ if environ is None else environ
+    missing = [n for n in KEY_VARS if not environ.get(n)]
+    if missing:
+        raise TriggerError(f"{' and '.join(missing)} {'is' if len(missing) == 1 else 'are'} not set: "
+                           f"export {'it' if len(missing) == 1 else 'them'} (or add to .env) and run again. "
+                           f"SETUP_GUIDE.md, 'Make it on time', says where each comes from.")
+    return environ[KEY_VARS[0]], environ[KEY_VARS[1]]
+
+
+def _ours(existing, jobs, repo):
+    """{title: job} of the existing jobs with our titles; TriggerError on a
+    title used twice. Also the other jobs that dispatch this repository."""
+    titles = {j["title"] for j in jobs}
+    found, others = {}, []
+    for e in existing:
+        if e.get("title") in titles:
+            if e["title"] in found:
+                raise TriggerError(f"two cron-job.org jobs are titled {e['title']!r} (ids {found[e['title']]['jobId']} "
+                                   f"and {e['jobId']}): delete one at cron-job.org and run again.")
+            found[e["title"]] = e
+        elif f"/repos/{repo}/actions/workflows/" in (e.get("url") or ""):
+            others.append(e)
+    return found, others
+
+
+def _existing_nexts(listed, jobs, tz_of):
+    by_title = {e.get("title"): e for e in listed}
+    out = []
+    for j in jobs:
+        ts = (by_title.get(j["title"]) or {}).get("nextExecution")
+        out.append(datetime.fromtimestamp(ts, timezone.utc).astimezone(ZoneInfo(tz_of)) if ts else None)
+    return out
+
+
+def setup(delivery, repo, environ=None, api=_api, gh=_gh, sleep=None, out=print):
+    """Create or update the five jobs, then set EXTERNAL_TRIGGER=true. Returns
+    the jobs as cron-job.org lists them afterwards."""
+    import time
+    sleep = sleep or time.sleep
+    key, token = _keys(environ)
+    jobs = trigger_jobs(delivery)
+    found, others = _ours(api("GET", "/jobs", key).get("jobs", []), jobs, repo)
+    created = 0
+    for j in jobs:
+        payload = job_payload(j, repo, token)
+        if j["title"] in found:
+            jid = found[j["title"]]["jobId"]
+            sleep(CALL_INTERVAL_SECS)
+            api("PATCH", f"/jobs/{jid}", key, {"job": payload})
+            out(f"[trigger-setup] updated {j['title']} (job {jid})")
+        else:
+            if created:
+                sleep(CREATE_INTERVAL_SECS)          # 5 creations a minute
+            jid = api("PUT", "/jobs", key, {"job": payload})["jobId"]
+            created += 1
+            out(f"[trigger-setup] created {j['title']} (job {jid})")
+    for e in others:
+        out(f"[trigger-setup] WARNING: job {e['jobId']} {e.get('title')!r} also dispatches {repo}; "
+            f"delete it at cron-job.org or that workflow runs twice.")
+    res = gh(["variable", "set", VARIABLE, "--body", "true", "--repo", repo])
+    if res.returncode != 0:
+        raise TriggerError(f"the jobs are set up, but gh variable set {VARIABLE} failed "
+                           f"({(res.stderr or '').strip()[:160]}): run gh auth login (repo scope) and run again. "
+                           f"Until it is set, GitHub's late scheduled runs also go ahead.")
+    out(f"[trigger-setup] repository variable {VARIABLE}=true on {repo}: GitHub's own scheduled runs now skip.")
+    sleep(CALL_INTERVAL_SECS)
+    listed = api("GET", "/jobs", key).get("jobs", [])
+    return jobs, listed
+
+
+def remove(delivery, repo, environ=None, api=_api, gh=_gh, sleep=None, out=print):
+    """Unset EXTERNAL_TRIGGER first (GitHub's schedule takes over), then delete the jobs."""
+    import time
+    sleep = sleep or time.sleep
+    environ = os.environ if environ is None else environ
+    if not environ.get(KEY_VARS[0]):
+        raise TriggerError(f"{KEY_VARS[0]} is not set: export it (or add to .env) and run again.")
+    key = environ[KEY_VARS[0]]
+    res = gh(["variable", "delete", VARIABLE, "--repo", repo])
+    if res.returncode != 0 and "not found" not in (res.stderr or "").lower():
+        raise TriggerError(f"gh variable delete {VARIABLE} failed ({(res.stderr or '').strip()[:160]}); "
+                           f"nothing was deleted at cron-job.org. Run gh auth login and run again.")
+    out(f"[trigger-setup] repository variable {VARIABLE} removed: GitHub's own schedule runs the workflows again.")
+    jobs = trigger_jobs(delivery)
+    found, _ = _ours(api("GET", "/jobs", key).get("jobs", []), jobs, repo)
+    for j in jobs:
+        if j["title"] in found:
+            sleep(CALL_INTERVAL_SECS)
+            api("DELETE", f"/jobs/{found[j['title']]['jobId']}", key)
+            out(f"[trigger-setup] deleted {j['title']} (job {found[j['title']]['jobId']})")
+    if not found:
+        out("[trigger-setup] no jobs with these titles at cron-job.org.")
+    return 0
+
+
+USAGE = "usage: python main.py trigger-setup [--dry-run | --remove]"
 
 
 def main(argv=None):
-    import config
+    import envfile
     import profile_loader
-    if argv:
-        raise SystemExit("usage: python main.py trigger-setup")
+    argv = list(argv or [])
+    if argv not in ([], ["--dry-run"], ["--remove"]):
+        raise SystemExit(USAGE)
+    envfile.load()
     delivery = profile_loader.active()["delivery"]
-    print(setup_text(delivery, config.CRON_LEAD_MINUTES, config.FETCH_SLOTS_UTC, repo_slug()), end="")
+    repo = repo_slug()
+    if argv == ["--dry-run"]:
+        print(dry_run_text(delivery, repo), end="")
+        return 0
+    if repo == "OWNER/REPO":
+        raise SystemExit("trigger-setup: no GitHub remote: run it in your clone (git remote get-url origin).")
+    try:
+        if argv == ["--remove"]:
+            return remove(delivery, repo)
+        jobs, listed = setup(delivery, repo)
+    except TriggerError as e:
+        raise SystemExit(f"trigger-setup: {e}")
+    print(f"\nThe {len(jobs)} jobs at cron-job.org:")
+    print(jobs_text(jobs, _existing_nexts(listed, jobs, delivery["timezone"])))
+    print("\nTomorrow: the digest run shows in GitHub > Actions as \"Job Digest Agent (external trigger)\",\n"
+          "started within a minute of its time; GitHub's own scheduled runs log\n"
+          "\"External trigger is set up; skipping GitHub's scheduled run\". python main.py doctor checks the jobs.")
     return 0
 
 

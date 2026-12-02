@@ -653,8 +653,10 @@ delivery:
   # IANA time zone the schedule below is read in; also the zone used for
   # "today" in digest dates and the fresh flag.
   timezone: America/Chicago
-  # The digest should be in the inbox by this local time (24-hour HH:MM). The
-  # cron fires hours earlier to absorb GitHub's queue delay.
+  # The digest should be in the inbox by this local time (24-hour HH:MM). With
+  # python main.py trigger-setup (on-time runs, REV-12) the digest starts at
+  # this time; without it GitHub's cron fires hours earlier to absorb its queue
+  # delay.
   digest_time_local: "08:00"
   # Days a digest is sent. A day left out has its postings carried to the next.
   digest_days:
@@ -666,7 +668,8 @@ delivery:
     - Friday
   # Day the weekly summary is sent (the no-digest day, so Friday's digest lands first).
   weekly_summary_day: Saturday
-  # Local time (24-hour HH:MM) the weekly summary runs; "08:00" if left out.
+  # Local time (24-hour HH:MM) the weekly summary runs; "08:00" if left out
+  # (trigger-setup: one hour after digest_time_local if left out).
   # It runs the day after the last digest, so even a digest held hours in
   # GitHub's queue has written its rows before the summary reads the Sheet.
   weekly_summary_time_local: "08:00"

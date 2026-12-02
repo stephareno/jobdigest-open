@@ -17,6 +17,15 @@ run-name: ${{ (inputs.scheduled == true || inputs.scheduled == 'true') && 'Job F
 # Which slot: the one with the oldest last success in shard_state.json. A run
 # that fails, times out, is cancelled, or never starts records no success, so
 # the next run takes that same slot again -- nothing is dropped for the cycle.
+#
+# On-time runs (REV-12): GitHub's scheduler often starts this line hours late.
+# `python main.py trigger-setup` creates cron-job.org jobs that dispatch this
+# workflow on time (scheduled=true) and sets the repository variable
+# EXTERNAL_TRIGGER=true; the scheduled runs then stop in the slot job. Without
+# it, this line runs as before: the zero-setup fallback.
+# A triggered run takes the startup slot for its time of day (--by-clock);
+# the trigger's first fetch of the day, two hours before the digest, takes
+# the daily sources.
 
 on:
   schedule:
@@ -37,14 +46,38 @@ on:
         type: boolean
         default: false
 
-# One fetch at a time: seen_jobs.json and shard_state.json are written only
-# here. A different group from the digest -- see daily.yml.
-concurrency:
-  group: fetch-state-writers
-  cancel-in-progress: false
-
 jobs:
+  # REV-12: with the repository variable EXTERNAL_TRIGGER=true a scheduled run
+  # stops here before any work; cron-job.org starts the on-time run. Its own
+  # job, outside the concurrency group, so a skipped run never waits in it or
+  # displaces a queued fetch.
+  slot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      run: ${{ steps.guard.outputs.run }}
+    steps:
+      - name: Is GitHub's scheduler starting this run?
+        id: guard
+        env:
+          EXTERNAL_TRIGGER: ${{ vars.EXTERNAL_TRIGGER }}
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ] && [ "$EXTERNAL_TRIGGER" = "true" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "External trigger is set up; skipping GitHub's scheduled run"
+            exit 0
+          fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
   fetch:
+    needs: slot
+    if: needs.slot.outputs.run == 'true'
+    # One fetch at a time: seen_jobs.json and shard_state.json are written only
+    # here. A different group from the digest -- see daily.yml.
+    concurrency:
+      group: fetch-state-writers
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     # Budgets inside the run: config.FETCH_BUDGET_SECS (45 min) for all
     # sources; the startup shard alone stops at STARTUP_FETCH_BUDGET_SECS.

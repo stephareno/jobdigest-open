@@ -674,6 +674,83 @@ def scheduler_lag(fetch_runs=None):
                                              f"{trigger.LAG_WARN_MINUTES} min of their cron time: {listed}.")]
 
 
+# --- External trigger (no --phase; REV-12) -----------------------------------------
+
+TRIGGER_UNSET = ("Digests run on GitHub's scheduler, which has been arriving hours late; run "
+                 "trigger-setup for on-time delivery (10 minutes, free)")
+
+
+def _trigger_variable(run=subprocess.run):
+    """EXTERNAL_TRIGGER: from the environment (a workflow passes vars.*), else
+    gh variable get. '' when unset; None when it cannot be read."""
+    if "EXTERNAL_TRIGGER" in os.environ:
+        return os.environ["EXTERNAL_TRIGGER"].strip()
+    import trigger
+    env = {k: v for k, v in os.environ.items() if k not in trigger.KEY_VARS}
+    try:
+        out = run(["gh", "variable", "get", trigger.VARIABLE, "--repo", trigger.repo_slug()], cwd=ROOT,
+                  capture_output=True, text=True, timeout=20, env=dict(env, GH_PROMPT_DISABLED="1"))
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if out.returncode == 0:
+        return out.stdout.strip()
+    return "" if "not found" in (out.stderr or "").lower() else None
+
+
+def external_trigger(variable=None, list_jobs=None, delivery=None, now=None):
+    """WARN when EXTERNAL_TRIGGER is unset; with it set, PASS when the
+    cron-job.org jobs exist, are enabled, and the next digest run is at the
+    profile's time on a digest day. FAIL otherwise: the variable makes
+    GitHub's own scheduled runs skip, so a missing job means no run at all."""
+    import trigger
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+    name = "external trigger"
+    value = _trigger_variable() if variable is None else variable
+    if value is None:
+        return [result(0, name, SKIP, "could not read the repository variable EXTERNAL_TRIGGER "
+                                      "(gh missing or not signed in: gh auth login).")]
+    if value != "true":
+        return [result(0, name, WARN, TRIGGER_UNSET + ".")]
+    if delivery is None:
+        profile = _profile_or_none()
+        if profile is None:
+            return [result(0, name, SKIP, "EXTERNAL_TRIGGER is true; no valid profile to check the jobs against.")]
+        delivery = profile["delivery"]
+    if list_jobs is None:
+        key = os.environ.get("CRONJOB_API_KEY")
+        if not key:
+            return [result(0, name, SKIP, "EXTERNAL_TRIGGER is true, so GitHub's scheduled runs skip; set "
+                                          "CRONJOB_API_KEY to check the cron-job.org jobs.")]
+        list_jobs = lambda: trigger._api("GET", "/jobs", key).get("jobs", [])
+    try:
+        listed = list_jobs()
+    except Exception as e:                             # noqa: BLE001 -- TriggerError, odd answer
+        return [result(0, name, FAIL, f"EXTERNAL_TRIGGER is true but the cron-job.org jobs could not be listed "
+                                      f"({_scrub(str(e))[:160]}).")]
+    by_title = {j.get("title"): j for j in listed}
+    want = trigger.trigger_jobs(delivery)
+    missing = [j["title"] for j in want if j["title"] not in by_title]
+    off = [j["title"] for j in want if j["title"] in by_title and not by_title[j["title"]].get("enabled")]
+    if missing or off:
+        what = "; ".join(x for x in (f"missing: {', '.join(missing)}" if missing else "",
+                                     f"disabled: {', '.join(off)}" if off else "") if x)
+        return [result(0, name, FAIL, f"EXTERNAL_TRIGGER is true, so GitHub's scheduled runs skip, but cron-job.org "
+                                      f"jobs are {what}: run python main.py trigger-setup.")]
+    ts = by_title[want[0]["title"]].get("nextExecution")
+    tz = ZoneInfo(delivery["timezone"])
+    nxt = datetime.fromtimestamp(ts, timezone.utc).astimezone(tz) if ts else None
+    import schedule
+    ok = (nxt is not None and f"{nxt:%H:%M}" == delivery["digest_time_local"]
+          and schedule.CRON_DAYS[(nxt.weekday() + 1) % 7] in delivery["digest_days"])
+    when = f"{nxt:%a %d %b %H:%M %Z}" if nxt else "none"
+    if not ok:
+        return [result(0, name, FAIL, f"the next digest run at cron-job.org is {when}, not "
+                                      f"{delivery['digest_time_local']} {delivery['timezone']} on a digest day: "
+                                      f"run python main.py trigger-setup.")]
+    return [result(0, name, PASS, f"{len(want)} cron-job.org jobs enabled; next digest run {when}.")]
+
+
 # --- Output ----------------------------------------------------------------------------
 
 def run(phase=None):
@@ -683,7 +760,7 @@ def run(phase=None):
         return phase2()
     if phase == 3:
         return phase3()
-    return phase1() + phase2() + phase3() + state_files() + sheet_retry_files() + linkedin_pages() + scheduler_lag() + scoring_cost()
+    return phase1() + phase2() + phase3() + state_files() + sheet_retry_files() + linkedin_pages() + external_trigger() + scheduler_lag() + scoring_cost()
 
 
 def summary(results, phase=None):

@@ -243,22 +243,28 @@ def main(mode="all", force_daily=False, by_clock=False):
 
 
 def _pick_fetch_plan(shard_state, shard, force_daily=False, by_clock=False, now=None):
-    """Which startup cycle slot and which daily sources this fetch run takes.
+    """Which startup cycle slot and which daily sources this fetch run takes,
+    and the daily-sources slot (hour, minute UTC) they were judged against.
 
     by_clock (REV-11, an on-time external trigger): the cycle slot for this
-    time of day (trigger.clock_shard), not the oldest overall."""
+    time of day (trigger.clock_shard), not the oldest overall, among the
+    trigger's fetch times for this profile (REV-12, trigger.fetch_slots_utc)."""
+    daily_slot = DAILY_SOURCE_SLOT_UTC
     if shard == "auto" and by_clock:
         import trigger
-        from config import FETCH_SLOTS_UTC
-        shard = trigger.clock_shard(shard_state, now or datetime.utcnow(), FETCH_SLOTS_UTC)
+        # REV-12: the trigger's fetch times come from the profile (trigger-setup);
+        # the first of the day takes the daily sources.
+        slots = trigger.fetch_slots_utc(profile_loader.active()["delivery"], now or datetime.utcnow())
+        daily_slot = slots[0]
+        shard = trigger.clock_shard(shard_state, now or datetime.utcnow(), slots)
     elif shard == "auto":
         shard = state.next_shard(shard_state)
     if shard is None or force_daily:
         daily = _enabled(DAILY_SOURCES)
     else:
         daily = [name for name in _enabled(DAILY_SOURCES)
-                 if state.daily_source_due(shard_state, name, DAILY_SOURCE_SLOT_UTC, now=now)]
-    return shard, daily
+                 if state.daily_source_due(shard_state, name, daily_slot, now=now)]
+    return shard, daily, daily_slot
 
 
 def fetch_run(shard="auto", force_daily=False, by_clock=False):
@@ -280,7 +286,7 @@ def fetch_run(shard="auto", force_daily=False, by_clock=False):
     print(f"First run: {first_run}")
 
     shard_state = state.load_shard_state(FETCH_CYCLE_SLOTS)
-    shard, daily = _pick_fetch_plan(shard_state, shard, force_daily, by_clock)
+    shard, daily, daily_slot = _pick_fetch_plan(shard_state, shard, force_daily, by_clock)
     if shard is None:
         print(f"[Plan] whole startup tier; all sources: {', '.join(_enabled(DAILY_SOURCES))}")
     else:
@@ -288,7 +294,7 @@ def fetch_run(shard="auto", force_daily=False, by_clock=False):
         print(f"[Plan] startup slot {shard}/{FETCH_CYCLE_SLOTS} "
               f"(last success: {shard_state['last_success'].get(str(shard), 'never')}); "
               f"daily sources due: {', '.join(daily) or 'none'}"
-              f"{'; already fetched since %02d:%02d UTC: %s' % (*DAILY_SOURCE_SLOT_UTC, ', '.join(skipped)) if skipped else ''}"
+              f"{'; already fetched since %02d:%02d UTC: %s' % (*daily_slot, ', '.join(skipped)) if skipped else ''}"
               f"{' (forced: manual dispatch)' if force_daily else ''}"
               f"{' (external trigger: slot chosen by the time of day)' if by_clock else ''}")
 

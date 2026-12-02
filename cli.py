@@ -26,7 +26,8 @@ Setup and checks (no secrets needed unless noted):
   setup          interview in the terminal and write profile.yaml (--force to replace one;
                    --from-document PATH proposes defaults from a resume or job description, one model call)
   resolve        find boards for the companies in the profile's company lists: a preview first, then Continue? (--yes, --list, --max, --report-only, --guess-websites, --workdir)
-  trigger-setup  print the HTTP calls and steps for an external scheduler that starts runs on time (REV-11)
+  trigger-setup  on-time runs: create the cron-job.org jobs and set EXTERNAL_TRIGGER (CRONJOB_API_KEY,
+                   GH_DISPATCH_TOKEN; --dry-run prints them, --remove undoes it)
   sheet-init     create the Sheet's two tabs and header rows (GOOGLE_SHEET_ID, GOOGLE_SERVICE_ACCOUNT_JSON)
   calibrate      rank postings under this profile (--json):
                    --titles [--sources a,b] [--max N]  live postings through the title gate and country filter; no model calls

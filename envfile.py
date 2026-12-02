@@ -64,6 +64,13 @@ SECRETS = (
            "the ID in your job-index Google Doc's URL, between /d/ and /edit; share the Doc "
            "with the service account (Viewer is enough)",
            "seeds Applied rows in the Sheet from the jobs listed in that Doc"),
+    Secret("CRONJOB_API_KEY", "optional",
+           "cron-job.org (free account) > Settings > API > Create API key",
+           "on-time runs: python main.py trigger-setup creates the cron-job.org jobs with it (REV-12)"),
+    Secret("GH_DISPATCH_TOKEN", "optional",
+           "github.com > Settings > Developer settings > Fine-grained tokens: this repository only, "
+           "Repository permissions > Actions: Read and write",
+           "on-time runs: the token the cron-job.org jobs start the workflows with (REV-12)"),
     Secret("RECIPIENT_EMAIL", "optional",
            "any address",
            "sends the weekly summary here instead of delivery.email_to"),

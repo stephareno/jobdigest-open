@@ -4,8 +4,8 @@ Covers: a dispatched fetch with --by-clock takes the startup slot for its time
 of day and the daily sources only when due; a run a little before the daily
 slot counts as that slot's run; the run kind reaches the skip counter and the
 alert-only email (trigger = the scheduled run, manual = neither); the
-workflows carry the input and pass it on; doctor's lag computation; the
-trigger-setup text. No network access.
+workflows carry the input and pass it on; doctor's lag computation. trigger-setup itself is REV-12
+(tests/test_rev12_trigger_setup.py). No network access.
 """
 
 import re
@@ -38,6 +38,13 @@ def _at(text):
     return datetime.fromisoformat(text)
 
 
+@pytest.fixture(autouse=True)
+def _utc_fetch_slots(monkeypatch):
+    # REV-12 derives the trigger's fetch times from the profile
+    # (tests/test_rev12_trigger_setup.py); these tests keep REV-11's UTC slots.
+    monkeypatch.setattr(trigger, "fetch_slots_utc", lambda delivery, now: list(SLOTS))
+
+
 # --------------------------------------------------------------- fetch: slot by clock
 
 @pytest.mark.parametrize("now, run_of_day", [
@@ -64,7 +71,7 @@ def test_oldest_overall_would_pick_another_slot_by_clock_does_not():
     ss = _shard_state({"0": "2026-11-24T04:20", "1": "2026-11-24T12:20", "2": "2026-11-22T20:20",
                        "3": "2026-11-23T04:20", "4": "2026-11-23T12:20", "5": "2026-11-23T20:20"})
     assert state.next_shard(ss) == 2
-    shard, _ = main._pick_fetch_plan(ss, "auto", by_clock=True, now=_at("2026-11-25T04:17"))
+    shard, _, _ = main._pick_fetch_plan(ss, "auto", by_clock=True, now=_at("2026-11-25T04:17"))
     assert shard == 3
 
 
@@ -72,13 +79,13 @@ def test_by_clock_takes_daily_sources_only_when_due(pipeline):
     enabled = main._enabled(config.DAILY_SOURCES)
     assert enabled
     done_today = {name: "2026-11-25T04:20:00" for name in enabled}
-    shard, daily = main._pick_fetch_plan(_shard_state(daily=done_today), "auto", by_clock=True,
+    shard, daily, _ = main._pick_fetch_plan(_shard_state(daily=done_today), "auto", by_clock=True,
                                          now=_at("2026-11-25T12:17"))
     assert shard in (1, 4) and daily == []                          # a manual dispatch would force them all
-    _, daily = main._pick_fetch_plan(_shard_state(daily=done_today), "auto", force_daily=True,
+    _, daily, _ = main._pick_fetch_plan(_shard_state(daily=done_today), "auto", force_daily=True,
                                      now=_at("2026-11-25T12:17"))
     assert daily == enabled
-    _, daily = main._pick_fetch_plan(_shard_state(daily={n: "2026-11-24T04:20:00" for n in enabled}),
+    _, daily, _ = main._pick_fetch_plan(_shard_state(daily={n: "2026-11-24T04:20:00" for n in enabled}),
                                      "auto", by_clock=True, now=_at("2026-11-25T04:17"))
     assert daily == enabled
 
@@ -203,7 +210,7 @@ def test_doctor_warns_above_an_hour():
     late = lambda: [_run("fetch.yml", "2026-11-25T14:16:46Z"), _run("fetch.yml", "2026-11-25T04:40:00Z")]
     [r] = doctor.scheduler_lag(late)
     assert r["status"] == doctor.WARN
-    assert r["reason"].startswith("GitHub's scheduler is late; see python main.py trigger-setup")
+    assert r["reason"].startswith(trigger.LAG_WARNING)
     assert "+120 min" in r["reason"] and "+23 min" in r["reason"]
     [r] = doctor.scheduler_lag(lambda: [_run("fetch.yml", "2026-11-25T04:40:00Z")])
     assert r["status"] == doctor.PASS and "+23 min" in r["reason"]
@@ -217,26 +224,6 @@ def test_doctor_skips_when_gh_cannot_answer():
 
 
 # --------------------------------------------------------------- trigger-setup
-
-def test_trigger_setup_names_every_call(monkeypatch):
-    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
-    delivery = {"timezone": "America/New_York", "digest_time_local": "08:00",
-                "digest_days": ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday"],
-                "weekly_summary_day": "Saturday", "weekly_summary_time_local": "08:17"}
-    text = trigger.setup_text(delivery, config.CRON_LEAD_MINUTES, SLOTS, trigger.repo_slug())
-    for wf in ("daily.yml", "fetch.yml", "weekly_summary.yml"):
-        assert f"POST https://api.github.com/repos/owner/repo/actions/workflows/{wf}/dispatches" in text
-    assert "digest           02:17 America/New_York, Sunday, Monday" in text
-    assert "fetch 04:17 UTC  04:17 UTC (23:17 or 00:17 America/New_York), every day" in text
-    assert "weekly summary   08:17 America/New_York, Saturday" in text
-    assert "Authorization: Bearer <YOUR_GITHUB_TOKEN>" in text
-    assert '{"ref": "main", "inputs": {"scheduled": "true"}}' in text
-    assert "Actions: Read and write. Nothing else." in text and "one year" in text
-    assert "Only select repositories > owner/repo" in text
-    assert "cron-job.org" in text and "PropertiesService.getScriptProperties()" in text
-    script = text[text.index("// Job digest"):text.index("5. Check it")]
-    assert len([l for l in script.splitlines() if l.strip()]) <= 22
-
 
 def test_repo_slug_reads_the_remote(monkeypatch):
     monkeypatch.delenv("GITHUB_REPOSITORY", raising=False)
