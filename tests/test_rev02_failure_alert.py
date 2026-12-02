@@ -199,7 +199,7 @@ def test_weekly_reset_keeps_the_reported_runs(pipeline):
     state.reset_skip_stats()
     skip = _skip_state(pipeline)
     assert skip == {"run_days": [], "skipped_days": [], "alert_emails": [], "reported_fetch_runs": ["104"],
-                    "reported_sheet_alerts": [], "reported_ceiling_days": []}
+                    "reported_sheet_alerts": [], "reported_ceiling_days": [], "linkedin_unavailable_rows": {}}
     assert state.unreported_fetch_runs([_failed(104)]) == []
 
 

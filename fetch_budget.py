@@ -14,8 +14,9 @@
 #
 # REV-07: "linkedin_runs" keeps the LinkedIn page counts of the last
 # LINKEDIN_RUNS_KEPT fetch runs ({"day", "fetched", "blocked", "login_wall", "empty",
-# "error", "kept", "unavailable"}), for doctor's blocked check and the
-# digest's weekly "could not be read" line.
+# "error", "kept", "unavailable"}), for doctor's blocked check. (CUT-01: the
+# digest's weekly "could not be read" line now counts Disqualified rows in
+# skip_state.json, not these pre-dedup counts.)
 #
 # scoring_calls counts API calls (a malformed reply's retry included);
 # extractions counts Bespoke extraction calls. Both count toward the ceiling.

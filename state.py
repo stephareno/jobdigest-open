@@ -661,6 +661,7 @@ def _load_skip_state():
         "reported_fetch_runs": data.get("reported_fetch_runs", []),
         "reported_sheet_alerts": data.get("reported_sheet_alerts", []),
         "reported_ceiling_days": data.get("reported_ceiling_days", []),
+        "linkedin_unavailable_rows": dict(data.get("linkedin_unavailable_rows") or {}),
     }
 
 
@@ -698,7 +699,8 @@ def reset_skip_stats():
     _save_skip_state({"run_days": [], "skipped_days": [], "alert_emails": [],
                       "reported_fetch_runs": skip_state["reported_fetch_runs"],
                       "reported_sheet_alerts": skip_state["reported_sheet_alerts"],
-                      "reported_ceiling_days": skip_state["reported_ceiling_days"]})
+                      "reported_ceiling_days": skip_state["reported_ceiling_days"],
+                      "linkedin_unavailable_rows": skip_state["linkedin_unavailable_rows"]})
 
 
 # --- REV-02 / OPS-12 failed fetch runs ---------------------------------------
@@ -792,6 +794,38 @@ def mark_ceiling_days_reported(days):
     kept = list(dict.fromkeys(skip_state["reported_ceiling_days"] + list(days)))
     skip_state["reported_ceiling_days"] = sorted(kept)[-30:]
     _save_skip_state(skip_state)
+
+
+# --- CUT-01: "LinkedIn page unavailable" rows the digest wrote -----------------
+#
+#   "linkedin_unavailable_rows": {"<apply link>": "<local ISO date written>"}
+#
+# The digest's weekly "could not be read" notice counts these: postings
+# actually written to the Disqualified tab as "LinkedIn page unavailable", by
+# this digest or a later replay of its rows (REV-03). Keyed by link, so a row
+# counts once. Kept LINKEDIN_UNAVAILABLE_KEEP_DAYS days, across weekly resets.
+
+LINKEDIN_UNAVAILABLE_KEEP_DAYS = 14
+
+
+def record_linkedin_unavailable_rows(urls, day):
+    """Record apply links written to Disqualified as "LinkedIn page unavailable" on `day`."""
+    urls = [u for u in urls if u]
+    if not urls:
+        return
+    from datetime import date
+    skip_state = _load_skip_state()
+    rows = skip_state["linkedin_unavailable_rows"]
+    for url in urls:
+        rows.setdefault(url, day)
+    cutoff = (date.fromisoformat(day) - timedelta(days=LINKEDIN_UNAVAILABLE_KEEP_DAYS)).isoformat()
+    skip_state["linkedin_unavailable_rows"] = {u: d for u, d in rows.items() if d >= cutoff}
+    _save_skip_state(skip_state)
+
+
+def linkedin_unavailable_rows_since(day):
+    """How many "LinkedIn page unavailable" rows the digest wrote on or after `day`."""
+    return sum(1 for d in _load_skip_state()["linkedin_unavailable_rows"].values() if d >= day)
 
 
 def record_alert_email():

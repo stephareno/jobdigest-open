@@ -189,9 +189,13 @@ def test_a_recorded_job_reaches_the_disqualified_tab_with_the_reason(pipeline, m
 
 
 def test_the_digest_banner_counts_unreadable_jobs_this_week(pipeline, monkeypatch):
+    # CUT-01: the line counts rows the digest wrote to the Disqualified tab
+    # (skip_state.json), not fetch's per-run "unavailable" count.
     calls, catalog = pipeline
     monkeypatch.setattr(fetch_budget, "today", lambda: main.profile_loader.local_today().isoformat())
-    fetch_budget.record_linkedin({"fetched": 0, "blocked": 2, "unavailable": 2})
+    fetch_budget.record_linkedin({"fetched": 0, "blocked": 5, "unavailable": 5})   # ignored now
+    today = main.profile_loader.local_today().isoformat()
+    state.record_linkedin_unavailable_rows([_url("1"), _url("2"), _url("1")], today)
     catalog["Startup"] = [{"title": "Director of IT", "company": "Acme", "apply_link": "https://a.example/1",
                            "source": "Startup", "location": "Remote, US", "work_model": "remote",
                            "description": "d", "score": 8}]

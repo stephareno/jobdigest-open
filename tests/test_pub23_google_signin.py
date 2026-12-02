@@ -436,3 +436,20 @@ def test_the_public_readme_prd_and_page_make_sign_in_the_default():
             "`GOOGLE_SERVICE_ACCOUNT_JSON` (alternative). If both are set, the refresh token is used.") in prd
     page = (ROOT / "docs" / "index.html").read_text()
     assert "Google sign-in" in page and "Google service account" not in page
+
+
+# PUB-23 follow-up: Google Search Console verifies the project page with this tag,
+# and Google requires that before it verifies the sign-in app's branding. It must
+# stay on the page permanently.
+SITE_VERIFICATION = '<meta name="google-site-verification" content="_XfVp5XWqDixMzovMrFGp4XXHMhXbRyLhcUa1GbbXg4" />'
+
+
+def test_the_page_keeps_the_google_site_verification_tag():
+    page = (ROOT / "docs" / "index.html").read_text()
+    head = page[:page.index("</head>")]
+    title = head.index("</title>")
+    assert head.count(SITE_VERIFICATION) == 1
+    lines = head[title:].splitlines()
+    assert lines[1] == ("<!-- Google site verification for the original project page. If this is your own copy, "
+                        "you can delete this line and the next. -->")
+    assert lines[2] == SITE_VERIFICATION

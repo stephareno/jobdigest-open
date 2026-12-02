@@ -36,6 +36,7 @@ from state import FAILED_FETCH_CONCLUSIONS, load_failed_fetch_runs  # noqa: F401
 from scorer import score_jobs, filter_jobs, is_disqualified, is_hard_blocked, cap_calls
 import sheet_retry
 import fetch_budget
+import config
 import scorer as scorer_module
 from sheets import (append_jobs, append_disqualified_jobs, get_unseen_jobs, get_declined_feedback,
                     write_rows as write_sheet_rows, row_dicts as sheet_row_dicts,
@@ -337,8 +338,16 @@ def fetch_run(shard="auto", force_daily=False, by_clock=False):
     # FIL-12: persisted keys a dropped repeat matched, with the repeat's URL, so
     # the key's retention window restarts from this sighting.
     content_restamp = {}
+    # CUT-01: LinkedIn postings dropped here as a repeat (content key) or by the
+    # blocklist. Their URLs are marked seen with the run's other URLs, so the
+    # next run does not load their job pages again (each load risks a 429).
+    linkedin_dropped_urls = []
     funnel = Counter()
     startup_result = None
+
+    def _drop_linkedin(job, url):
+        if job.get("source") == "linkedin_email" and url:
+            linkedin_dropped_urls.append(url)
 
     _blocklist_lower = {b.lower() for b in JOB_BOARD_COMPANY_BLOCKLIST}
 
@@ -353,6 +362,7 @@ def fetch_run(shard="auto", force_daily=False, by_clock=False):
             return
         all_jobs[all_jobs.index(kept)] = job
         kept_by_content[key] = job
+        _drop_linkedin(kept, kept.get("apply_link", ""))
         if url:
             seen_urls.add(url)
         print(f"[Dedup] {job.get('source')} copy of {job.get('title', '')!r} at "
@@ -372,6 +382,7 @@ def fetch_run(shard="auto", force_daily=False, by_clock=False):
             company = (job.get("company") or "").strip()
             if company.lower() in _blocklist_lower:
                 drop_blocklist += 1
+                _drop_linkedin(job, normalize_url(job.get("apply_link", "")))
                 continue
             raw_url = job.get("apply_link", "").strip()
             url = normalize_url(raw_url)
@@ -390,6 +401,7 @@ def fetch_run(shard="auto", force_daily=False, by_clock=False):
                     drop_content += 1
                     content_dropped[name] += 1
                     content_restamp.setdefault(key, []).append(url)
+                    _drop_linkedin(job, url)
                     print(f"[Dedup] {name}: {job.get('title', '')!r} at "
                           f"{job.get('company', '')!r} already seen in an earlier run")
                     continue
@@ -398,6 +410,8 @@ def fetch_run(shard="auto", force_daily=False, by_clock=False):
                     drop_content += 1
                     content_dropped[name] += 1
                     _keep_better_copy(job, key, url)
+                    if kept_by_content.get(key) is not job:   # not the copy kept
+                        _drop_linkedin(job, url)
                     ident = board_id(url)
                     if ident and ident not in idents:
                         idents.append(ident)
@@ -633,7 +647,13 @@ def fetch_run(shard="auto", force_daily=False, by_clock=False):
     path = pending.write_batch(scored, label, found_at=found_at, first_run=first_run)
     print(f"[Queue] {len(scored)} scored postings queued for the digest"
           f"{f' -> {PENDING_DIR}/{path.name}' if path else ''}")
-    state.mark_seen_batch(urls_to_mark_seen)
+    # CUT-01: and the LinkedIn repeats dropped above (after the queue, like the rest).
+    kept_urls = {j.get("apply_link", "") for j in all_jobs}
+    dropped_li = [u for u in dict.fromkeys(linkedin_dropped_urls) if u not in kept_urls]
+    if dropped_li:
+        print(f"[Dedup] {len(dropped_li)} LinkedIn postings dropped as repeats marked seen (their pages are not "
+              f"loaded again)")
+    state.mark_seen_batch(urls_to_mark_seen + dropped_li)
     # FIL-12: only keys already persisted are re-stamped. A key matched only
     # against this run or the queue belongs to a posting that is either written
     # below or (deferred) deliberately left unwritten.
@@ -718,6 +738,23 @@ def run_inbox_readers(sources):
         print("[StatusEmail] sources.status_tracking.enabled is false: status tracking skipped")
 
 
+def _record_linkedin_unavailable(urls):
+    """CUT-01: remember Disqualified rows written as "LinkedIn page unavailable"."""
+    state.record_linkedin_unavailable_rows(urls, profile_loader.local_today().isoformat())
+
+
+def _write_rows_counting_linkedin_unavailable(tab, rows):
+    """sheets.write_rows for REV-03 replays, recording the LinkedIn-unavailable
+    rows a replay gets onto the Disqualified tab (CUT-01)."""
+    written = write_sheet_rows(tab, rows)
+    if tab == DISQUALIFIED_SHEET_NAME:
+        _record_linkedin_unavailable(
+            [str(r.get("Apply Link", "")).strip() for r in rows
+             if r.get("Disqualify Reason") == config.LINKEDIN_UNAVAILABLE_REASON
+             and r.get("Source") == config.source_display("linkedin_email")])
+    return written
+
+
 def digest_run():
     """Email every queued posting once, log it to the Sheet, then dequeue it (OPS-04).
 
@@ -745,7 +782,7 @@ def digest_run():
     with timed("Sheet header check (REV-04)"):
         header_problems = check_sheet_tabs()
     with timed("Sheet retry (REV-03)"):
-        retry_errors = sheet_retry.replay(write_sheet_rows)
+        retry_errors = sheet_retry.replay(_write_rows_counting_linkedin_unavailable)
     paths, queued, first_run = pending.load_pending()
     # Batches queued before FIL-13's employer naming get it here; idempotent.
     named = sum(state.name_employer(job) for job in queued)
@@ -816,6 +853,11 @@ def digest_run():
                 ("append_disqualified_jobs", append_disqualified_jobs, DISQUALIFIED_SHEET_NAME, scored_fail)):
             try:
                 write(jobs)
+                if tab == DISQUALIFIED_SHEET_NAME:
+                    _record_linkedin_unavailable(
+                        [j.get("apply_link", "") for j in jobs
+                         if j.get("source") == "linkedin_email"
+                         and j.get("rationale") == config.LINKEDIN_UNAVAILABLE_REASON])
             except Exception as e:
                 msg = f"{name} failed for {len(jobs)} jobs: {type(e).__name__}: {e}"
                 print(f"::error title=Sheet write failed::{msg}")
@@ -834,11 +876,13 @@ def digest_run():
         print(f"::warning title=Fetch budget unreadable::{e} — no ceiling line in the banner")
         events = []
     new_ceiling_days = state.unreported_ceiling_days([day for day, _, _ in events])
-    # REV-07: LinkedIn jobs recorded as unreadable in the last seven days.
+    # REV-07 / CUT-01: LinkedIn jobs written to the Disqualified tab as
+    # "LinkedIn page unavailable" in the last seven days (skip_state.json, the
+    # digest's own record), not fetch's pre-dedup count.
     try:
         from datetime import timedelta
         week_start = (profile_loader.local_today() - timedelta(days=6)).isoformat()
-        unreadable = fetch_budget.linkedin_unavailable_since(week_start)
+        unreadable = state.linkedin_unavailable_rows_since(week_start)
     except (OSError, ValueError):
         unreadable = 0
     if unreadable:
