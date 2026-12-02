@@ -1,5 +1,6 @@
 # main.py — Job Digest Agent orchestrator
 
+import extras
 import json
 import os
 import sys
@@ -696,23 +697,16 @@ def _by_channel(jobs):
 
 
 def run_inbox_readers(sources):
-    """PUB-10: the Applied-seed and status-tracking passes, each only when the
-    profile's sources.applied_doc / sources.status_tracking turns it on.
+    """PUB-10: the status-tracking pass, only when the profile's
+    sources.status_tracking turns it on, after any maintainer-only pass
+    (extras.py; none in the public template).
     REV-03: both work on rows already on the Sheet, so a posting still waiting
     in state/sheet_retry/ gets no status update until its row is written."""
     waiting = len(sheet_retry.waiting_rows())
     if waiting:
         print(f"[SheetRetry] {waiting} postings waiting in state/sheet_retry/ are not on the Sheet yet: "
               f"status updates for them are skipped until they are written")
-    if sources["applied_doc"]["enabled"]:
-        with timed("Applied-seed (§16)"):
-            try:
-                from sources.applied_doc import seed_from_doc
-                seed_from_doc()
-            except Exception as e:
-                print(f"[AppliedDoc] Applied-seed failed (digest unaffected): {e}")
-    else:
-        print("[AppliedDoc] sources.applied_doc.enabled is false: Applied-seed skipped")
+    extras.get("run_inbox_passes", lambda sources, timed: None)(sources, timed)
     if sources["status_tracking"]["enabled"]:
         with timed("Status tracking (§15)"):
             try:
@@ -925,9 +919,9 @@ def digest_run():
     pending.clear(paths)
     print(f"[Queue] dequeued {len(paths)} batches")
 
-    # Applied-seed from the index doc (PRD §16), then application-status
-    # tracking (PRD §15) — seed first so status emails can promote seeded
-    # rows in the same run. Both last so a failure never blocks the digest.
+    # Application-status tracking (PRD §15), after any maintainer-only pass
+    # that adds rows, so status emails can promote them in the same run. Last,
+    # so a failure never blocks the digest.
     run_inbox_readers(profile_loader.active()["sources"])
 
     if sheet_errors:

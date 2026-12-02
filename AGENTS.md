@@ -28,7 +28,8 @@ python main.py setup [--from-document f] terminal interview that writes profile.
 python main.py calibrate [--titles|--dir] title-gate check on live postings; score ~15; offline samples
 python main.py resolve [--dry-run|--max] turn company lists into boards, tenants, careers pages
 python main.py cron [--write]            schedule lines for the profile's timezone; --write edits the workflows
-python main.py sheet-init                tabs and headers in a blank Sheet
+python main.py google-login              sign in to Google once (the default Google access)
+python main.py sheet-init                signed in: create the Sheet; otherwise tabs and headers in a blank Sheet
 python main.py profile-check             load, validate, summarize
 ```
 
@@ -87,7 +88,7 @@ sheet_layout.py           the columns the engine expects
 company_lists.py          list parsing, filters, tiers
 websites.py, resolve.py   website ladder; resolve command
 envfile.py                .env loading; the SECRETS table (drives .env.example and doctor)
-sources/                  adzuna, jsearch, linkedin_email, builtin, ats, startups, watchlist, bespoke, usajobs, status_email, applied_doc
+sources/                  adzuna, jsearch, linkedin_email, builtin, ats, startups, watchlist, bespoke, usajobs, status_email
 tools/                    resolve_ats, probe_parked_boards, build_us_places, build_public_companies, build_starter_companies, build_starter_boards, build_public_boards, export/
 data/                     us_places.tsv.gz, company_lists/, companies.yaml, dream_companies.txt
 sourcing/                 parked_boards.csv, bespoke lists, startup-tier CSV (written by resolve)

@@ -8,6 +8,7 @@
 # searches for and when and where the digest goes. Pinned Workday tenants and
 # careers pages live in data/companies.yaml under pinned:.
 
+import extras
 import os
 import re
 from urllib.parse import quote_plus
@@ -157,8 +158,9 @@ SOURCE_DISPLAY_NAMES = {
     "bespoke": "Bespoke",
     "usajobs": "USAJOBS",
     "wellfound": "Wellfound",
-    "applied_doc": "Index Doc",   # sources/applied_doc.py: rows seeded from the Job Index Doc
 }
+# PUB-23: display names of maintainer-only sources (extras.py); none in the public template.
+SOURCE_DISPLAY_NAMES.update(extras.get("SOURCE_DISPLAY_NAMES", {}))
 # Display name -> key, plus "BuiltIn": main.py, config and shard_state.json
 # called Built In that before PUB-04 while its jobs carried "Built In".
 _SOURCE_KEYS = {**{v: k for k, v in SOURCE_DISPLAY_NAMES.items()}, "BuiltIn": "builtin"}
@@ -327,8 +329,7 @@ PROFILE_MAX_SUBPAGES = 2
 PROFILE_MIN_PAGE_CHARS = 300
 PROFILE_MAX_TEXT_CHARS = 12_000    # page text sent to the profile call
 # The utility model: company profiles (profiles.py). Cheap extraction, not
-# scoring. Parsing Job Index Doc entries (sources/applied_doc.py) uses
-# scoring.model: it creates Applied rows, so it is not cheap to get wrong.
+# scoring.
 PROFILE_MODEL = "claude-haiku-4-5"
 # The blurb rewrite uses the profile's scoring.model, so the voice matches.
 BLURB_MAX_WORDS = 45

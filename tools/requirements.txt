@@ -1,7 +1,7 @@
 # Dependencies for the standalone tools only — the daily pipeline does not use these.
 # Kept separate from the root requirements.txt so the digest install is untouched.
 
-# tools/append_jd.py
+# The Google Docs API client (the maintainer's standalone tools)
 google-api-python-client==2.166.0
 google-auth==2.29.0
 

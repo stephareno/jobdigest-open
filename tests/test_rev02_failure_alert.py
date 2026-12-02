@@ -53,7 +53,6 @@ def digest(pipeline, monkeypatch):
     monkeypatch.setattr(main, "append_disqualified_jobs", lambda jobs: None)
     monkeypatch.setattr(main, "get_unseen_jobs", lambda: [])
     monkeypatch.setattr(main, "get_recent_index_rows", lambda days: [])
-    monkeypatch.setitem(sys.modules, "sources.applied_doc", types.SimpleNamespace(seed_from_doc=lambda: None))
     monkeypatch.setitem(sys.modules, "sources.status_email",
                         types.SimpleNamespace(check_status_emails=lambda: None))
     # Both profiles the suite runs under turn empty-day skipping on (read-only mapping).

@@ -137,7 +137,7 @@ footer { margin-top: 40px; color: var(--muted); font-size: 13px; }
   </ol>
   <div class="phases">
     <div class="phase"><div class="n">Phase 1</div><div class="t">GitHub setup</div><div class="d">Your own copy from the template, clone, Python, install.</div></div>
-    <div class="phase"><div class="n">Phase 2</div><div class="t">Accounts and keys</div><div class="d">Gmail, Google Sheet, model key.</div></div>
+    <div class="phase"><div class="n">Phase 2</div><div class="t">Accounts and keys</div><div class="d">Gmail, Google sign-in (the agent creates its own Sheet), model key.</div></div>
     <div class="phase"><div class="n">Phase 3</div><div class="t">Sources</div><div class="d">Job sources and their keys; industries, company lists, dream companies.</div></div>
     <div class="phase"><div class="n">Phase 4</div><div class="t">Filters</div><div class="d">Where and how you'll work, what you'd never do, your pay floor.</div></div>
     <div class="phase"><div class="n">Phase 5</div><div class="t">Ranking</div><div class="d">The role you want in your own words; your profile.yaml is written.</div></div>
@@ -162,7 +162,7 @@ footer { margin-top: 40px; color: var(--muted); font-size: 13px; }
       <li>Arrive on time on GitHub's schedule alone. That is the default and needs no setup, but its runs have been starting hours late, and sometimes one is skipped. The recommended fix is one command, <code>python main.py trigger-setup</code> (setup guide, phase 7, about 10 minutes, free): cron-job.org starts each run on time.</li>
     </ul></div>
     <div class="card"><h4>The model</h4><p>Built and calibrated on Claude via the Anthropic API, which it requires today. All model calls go through one module; OpenAI-compatible endpoints are the first item on the public roadmap.</p></div>
-    <div class="card"><h4>Privacy and data</h4><ul><li>The model provider receives your profile's scoring text and each posting's text, plus text from the website of each company on a digest card and, weekly, your notes on roles you declined.</li><li>The Google Sheet and Gmail are your own accounts. The LinkedIn reader opens one label, read-only, and, if page fetching is on, LinkedIn receives requests for each job page from the runner's address.</li><li>Status tracking, off by default, reads the last 14 days of your inbox read-only and sends the model only messages from others that name a company in your Sheet.</li><li>Your searches go to the job sources you turn on.</li></ul><p>Nothing is sent anywhere else: no server, analytics or telemetry of this project's.</p></div>
+    <div class="card"><h4>Privacy and data</h4><ul><li>The model provider receives your profile's scoring text and each posting's text, plus text from the website of each company on a digest card and, weekly, your notes on roles you declined.</li><li>Google access: by default you sign in to Google once, and the agent can reach only the Sheet it creates, nothing else in your Drive. The sign-in token stays in your own <code>.env</code> and your own GitHub secret. A service account is the alternative if you would rather not sign in to an app, or you want the agent to use a Sheet you already have.</li><li>The Google Sheet and Gmail are your own accounts. The LinkedIn reader opens one label, read-only, and, if page fetching is on, LinkedIn receives requests for each job page from the runner's address.</li><li>Status tracking, off by default, reads the last 14 days of your inbox read-only and sends the model only messages from others that name a company in your Sheet.</li><li>Your searches go to the job sources you turn on.</li></ul><p>Nothing is sent anywhere else: no server, analytics or telemetry of this project's. See the <a href="privacy.html">privacy policy</a>.</p></div>
   </div>
 
 </section>
@@ -181,7 +181,7 @@ footer { margin-top: 40px; color: var(--muted); font-size: 13px; }
   <text x="36" y="58" font-size="12.5" fill="var(--fg)">target titles and department · what the role must have · where you'll work · pay · industries · mission and appeal · company lists · delivery time</text>
   <rect x="20" y="82" width="960" height="34" rx="9" fill="var(--secret-bg)" stroke="var(--secret)"/>
   <text x="36" y="104" font-size="13" font-weight="700" fill="var(--secret)">secrets, environment only</text>
-  <text x="250" y="104" font-size="12.5" fill="var(--fg)">model API key · Gmail app password · Google service account · Sheet ID · optional Adzuna, RapidAPI, USAJOBS keys</text>
+  <text x="250" y="104" font-size="12.5" fill="var(--fg)">model key · Gmail app password · Google sign-in or service account · Sheet ID · optional source keys</text>
   <text x="500" y="135" font-size="12" fill="var(--muted)" text-anchor="middle">Each stage below names what it reads from the profile. Nothing is stored in two places.</text>
   <rect x="20" y="150" width="300" height="150" rx="9" fill="var(--surface)" stroke="var(--line)"/>
   <text x="32" y="174" font-size="14" font-weight="700" fill="var(--fg)">1 · Sources</text>
@@ -288,7 +288,7 @@ footer { margin-top: 40px; color: var(--muted); font-size: 13px; }
   <div class="card"><h4>From the author</h4><p>I'm Stephanie Carter, an IT executive between roles. I built this for my own search and then made it public because the problem isn't unique. If it helps you find something good, I'd love to hear about it on <a href="https://www.linkedin.com/in/stephanie-carter-665737b2/" target="_blank" rel="noopener">LinkedIn</a>. And if you're hiring, feel free to say hello, too :)</p></div>
 </section>
 
-<footer>MIT licensed. Links point at the project repository.</footer>
+<footer>MIT licensed. Links point at the project repository. <a href="privacy.html">Privacy policy</a>.</footer>
 </div>
 </body>
 </html>

@@ -344,14 +344,6 @@ def test_a_rejection_from_the_staffing_firm_reaches_the_row():
     assert [j["row"] for j in status_email.candidate_jobs(text, [row, other])] == [row]
 
 
-def test_the_applied_seed_matches_either_name():
-    from sources import applied_doc
-    rows = [{"row": 1700, "company": "Acme Robotics (via CyberCoders)", "title": "VP of IT",
-             "status": "New"}]
-    assert applied_doc._find_row(rows, "CyberCoders", "VP of IT") is rows[0]
-    assert applied_doc._find_row(rows, "Acme Robotics", "VP of IT") is rows[0]
-
-
 def test_the_nten_copy_names_wfp_and_collapses_under_its_card(pipeline, monkeypatch):
     """Oct 11: WFP USA's VP Technology on its own listing and on NTEN's."""
     calls, cards = _run_digest(pipeline, monkeypatch, [

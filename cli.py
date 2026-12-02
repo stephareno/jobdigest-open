@@ -2,7 +2,7 @@
 #
 # scorer.py and several sources read their API keys at import time, so any
 # command that must work on a fresh clone with no secrets set -- help,
-# profile-check, cron, slot, doctor, setup, sheet-init -- is dispatched from here, before
+# profile-check, cron, slot, doctor, setup, google-login, sheet-init -- is dispatched from here, before
 # main.py imports the pipeline. calibrate and digest --dry-run also start here
 # and import only the pieces they need.
 #
@@ -28,7 +28,10 @@ Setup and checks (no secrets needed unless noted):
   resolve        find boards for the companies in the profile's company lists: a preview first, then Continue? (--yes, --list, --max, --report-only, --guess-websites, --workdir)
   trigger-setup  on-time runs: create the cron-job.org jobs and set EXTERNAL_TRIGGER (CRONJOB_API_KEY,
                    GH_DISPATCH_TOKEN; --dry-run prints them, --remove undoes it)
-  sheet-init     create the Sheet's two tabs and header rows (GOOGLE_SHEET_ID, GOOGLE_SERVICE_ACCOUNT_JSON)
+  google-login   sign in to Google once (the default Google access): writes GOOGLE_OAUTH_REFRESH_TOKEN
+                   to .env (--no-browser prints the sign-in address instead of opening it)
+  sheet-init     signed in with no GOOGLE_SHEET_ID: create the Sheet and write its ID to .env; otherwise
+                   lay out the Sheet's two tabs and header rows (GOOGLE_SHEET_ID, or the service account)
   calibrate      rank postings under this profile (--json):
                    --titles [--sources a,b] [--max N]  live postings through the title gate and country filter; no model calls
                    [--sources a,b] [--max N]           live postings, scored (default 15); needs ANTHROPIC_API_KEY
@@ -147,6 +150,9 @@ def _early(argv):
     if cmd == "trigger-setup":
         import trigger
         return trigger.main(rest)
+    if cmd == "google-login":
+        import google_auth
+        return google_auth.login(rest)
     if cmd == "sheet-init":
         import sheet_init
         return sheet_init.main(rest)

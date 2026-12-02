@@ -135,16 +135,6 @@ def test_access_errors_abort_and_transient_ones_come_through_as_they_were(llm_st
     assert llm.is_transient(info.value)
 
 
-def test_the_applied_seed_stops_on_an_access_error(monkeypatch, llm_stub):
-    from sources import applied_doc
-    llm_stub(_raises(CREDIT))
-    monkeypatch.setattr(applied_doc.sheets, "get_index_rows", lambda: [])
-    monkeypatch.setattr(applied_doc, "read_entries", lambda: [
-        {"heading": "1 ???", "body": "x"}, {"heading": "2 ???", "body": "y"}])
-    with pytest.raises(llm.ApiAccessError, match="Applied-seed extraction failed"):
-        applied_doc.seed_from_doc(dry_run=True)
-
-
 def test_company_profiles_stop_on_an_access_error(llm_stub, tmp_path):
     from tests.test_del14_company_profiles import ROUTES, TODAY, _factory, _job, _sites
     import profiles
@@ -223,13 +213,12 @@ def test_each_call_site_names_its_model_and_json_mode(monkeypatch, llm_stub):
     import setup_document
     import weekly_summary
     import websites
-    from sources import applied_doc, bespoke
+    from sources import bespoke
 
     stub = llm_stub(lambda call: json.dumps({**GOOD, "company": "Acme", "title": "VP IT", "applied_date": "",
                                             "jobs": [], "website": "acme.com"}))
     scorer._score_single({"title": "Director of IT", "company": "Acme"})
     weekly_summary.read_declines_with_claude([{"company": "A", "title": "T", "notes": "n"}])
-    applied_doc.claude_extract("1 Acme - VP IT", "Applied 1/2/2026")
     bespoke.extract_jobs("Acme", "<html></html>", "https://acme.com/careers")
     websites.ModelGuesser(config.PROFILE_MODEL).guess("Acme")
     setup_document.propose(str(ROOT / "examples" / "postings" / "02-strong-fit-remote.md"), "claude-sonnet-4-6")
@@ -238,11 +227,10 @@ def test_each_call_site_names_its_model_and_json_mode(monkeypatch, llm_stub):
     assert asked == [
         (scorer.MODEL, True),
         (weekly_summary.READING_MODEL, False),
-        (applied_doc.MODEL, True),
         (config.BESPOKE_EXTRACT_MODEL, True),
         (config.PROFILE_MODEL, True),
         ("claude-sonnet-4-6", True),
     ]
     assert scorer.MODEL == profile_loader.active()["scoring"]["model"]
     assert stub.calls[1]["system"] is None and stub.calls[0]["system"] == scorer.SYSTEM_PROMPT
-    assert stub.calls[3]["options"] == {"timeout": config.BESPOKE_EXTRACT_TIMEOUT}
+    assert stub.calls[2]["options"] == {"timeout": config.BESPOKE_EXTRACT_TIMEOUT}

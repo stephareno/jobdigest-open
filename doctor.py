@@ -20,6 +20,7 @@
 # The last line is always "DOCTOR phase N: X pass, Y fail, Z skip, W warn" (or
 # "DOCTOR all: ..."); the exit code is 1 only when something FAILed.
 
+import extras
 import argparse
 import glob
 import importlib.util
@@ -273,6 +274,72 @@ def check_gmail_smtp(profile):
 
 
 def check_google(profile):
+    """PUB-23: names the Google path in use. Sign-in (GOOGLE_OAUTH_REFRESH_TOKEN)
+    opens the Sheet to prove the token works and skips the sharing check (the
+    token reaches only files this app created); a dead token says to run
+    google-login again. The service account path is unchanged. Both set: the
+    token is used and a WARN line says so."""
+    import google_auth
+    kind = google_auth.path()
+    if kind is None:
+        return result(2, "GOOGLE sheet", FAIL, f"{google_auth.MISSING} Sign-in: "
+                                               f"{envfile.secret(google_auth.TOKEN_VAR).where}.")
+    out = _check_sheet_by_sign_in() if kind == google_auth.SIGN_IN else _check_sheet_by_service_account()
+    if google_auth.both_set():
+        out = out if isinstance(out, list) else [out]
+        out.append(result(2, "GOOGLE credentials", WARN,
+                          f"both {google_auth.TOKEN_VAR} and {google_auth.SERVICE_ACCOUNT_VAR} are set: the "
+                          f"sign-in token is used. Remove the one you do not use, in .env and in GitHub secrets."))
+    return out
+
+
+def _sheet_summary(book):
+    """(error result or None, main header row) for an opened Sheet."""
+    import sheet_layout
+    titles = [ws.title for ws in book.worksheets()]
+    missing_tabs = [t for t in (sheet_layout.SHEET_NAME, sheet_layout.DISQUALIFIED_SHEET_NAME) if t not in titles]
+    if missing_tabs:
+        return result(2, "GOOGLE sheet", FAIL, f"the Sheet opened but has no tab named {', '.join(map(repr, missing_tabs))}: "
+                                               f"run python main.py sheet-init on a blank Sheet, or rename the tabs."), None
+    return None, book.worksheet(sheet_layout.SHEET_NAME).row_values(1)
+
+
+def _with_headers(first, book, header):
+    import sheet_layout
+    out = [first]
+    for title in (sheet_layout.SHEET_NAME, sheet_layout.DISQUALIFIED_SHEET_NAME):
+        row1 = header if title == sheet_layout.SHEET_NAME else book.worksheet(title).row_values(1)
+        out.append(header_check(title, row1))
+    return out
+
+
+def _check_sheet_by_sign_in():
+    import google_auth
+    values, missing = _env("GOOGLE_SHEET_ID")
+    if missing:
+        return result(2, "GOOGLE sheet", FAIL, "Google sign-in is set; GOOGLE_SHEET_ID missing: run python main.py "
+                                               "sheet-init, which creates the Sheet and writes its ID to .env.")
+    import sheet_layout                                # noqa: F401 -- PUB-07b: no profile needed
+    try:
+        import gspread
+        creds = google_auth.credentials(["https://www.googleapis.com/auth/spreadsheets"])
+        book = gspread.authorize(creds).open_by_key(values["GOOGLE_SHEET_ID"])
+    except google_auth.SignInExpired:
+        return result(2, "GOOGLE sheet", FAIL, google_auth.RELOGIN)
+    except Exception as e:                             # noqa: BLE001
+        return result(2, "GOOGLE sheet", FAIL, f"the Sheet would not open ({_error(e)}): signed in, the agent can "
+                                               f"open only a Sheet sheet-init created. Check GOOGLE_SHEET_ID, or "
+                                               f"empty it and run python main.py sheet-init to create one.")
+    error, header = _sheet_summary(book)
+    if error:
+        return error
+    return _with_headers(result(2, "GOOGLE sheet", PASS,
+                                f"Google sign-in: Sheet opened; both tabs found; header row has {len(header)} "
+                                f"columns; sharing check skipped (the sign-in reaches only files this app "
+                                f"created)."), book, header)
+
+
+def _check_sheet_by_service_account():
     values, missing = _env("GOOGLE_SERVICE_ACCOUNT_JSON", "GOOGLE_SHEET_ID")
     if missing:
         return _missing(2, "GOOGLE sheet", missing)
@@ -282,31 +349,25 @@ def check_google(profile):
     except (ValueError, KeyError, TypeError) as e:
         return result(2, "GOOGLE sheet", FAIL, f"GOOGLE_SERVICE_ACCOUNT_JSON does not parse as a service account "
                                                f"key ({type(e).__name__}): paste the whole downloaded .json file's contents.")
-    import sheet_layout                                # PUB-07b: no profile needed (config loads one)
+    import sheet_layout                                # noqa: F401 -- PUB-07b: no profile needed (config loads one)
     try:
         import gspread
-        from google.oauth2.service_account import Credentials
+        import google_auth
         scopes = ["https://www.googleapis.com/auth/spreadsheets", "https://www.googleapis.com/auth/drive"]
-        creds = Credentials.from_service_account_info(info, scopes=scopes)
+        creds = google_auth.credentials(scopes)
         book = gspread.authorize(creds).open_by_key(values["GOOGLE_SHEET_ID"])
     except Exception as e:                             # noqa: BLE001
         return result(2, "GOOGLE sheet", FAIL, f"the Sheet would not open ({_error(e)}): check GOOGLE_SHEET_ID and "
                                                f"share the Sheet with {email} as Editor.")
-    titles = [ws.title for ws in book.worksheets()]
-    missing_tabs = [t for t in (sheet_layout.SHEET_NAME, sheet_layout.DISQUALIFIED_SHEET_NAME) if t not in titles]
-    if missing_tabs:
-        return result(2, "GOOGLE sheet", FAIL, f"the Sheet opened but has no tab named {', '.join(map(repr, missing_tabs))}: "
-                                               f"run python main.py sheet-init on a blank Sheet, or rename the tabs.")
-    header = book.worksheet(sheet_layout.SHEET_NAME).row_values(1)
+    error, header = _sheet_summary(book)
+    if error:
+        return error
     role = _drive_role(creds, values["GOOGLE_SHEET_ID"], email)
     access = (f"the service account is {role}" if role else
               "read OK, write not verified (enabling the Google Drive API in the same Cloud project lets this "
               "check read the service account's role)")
-    out = [result(2, "GOOGLE sheet", PASS, f"Sheet opened; both tabs found; header row has {len(header)} columns; {access}.")]
-    for title in (sheet_layout.SHEET_NAME, sheet_layout.DISQUALIFIED_SHEET_NAME):
-        row1 = header if title == sheet_layout.SHEET_NAME else book.worksheet(title).row_values(1)
-        out.append(header_check(title, row1))
-    return out
+    return _with_headers(result(2, "GOOGLE sheet", PASS, f"Service account: Sheet opened; both tabs found; header "
+                                                         f"row has {len(header)} columns; {access}."), book, header)
 
 
 def header_check(title, row1):
@@ -345,26 +406,6 @@ def _drive_role(creds, file_id, email):
     except Exception:                                  # noqa: BLE001
         return None
     return None
-
-
-def check_google_doc(profile):
-    if not _reader(profile, "applied_doc"):
-        return _off("GOOGLE doc", "sources.applied_doc.enabled", "seed Applied rows from your job-index Google Doc "
-                                                                 "(GOOGLE_DOC_ID)")
-    values, missing = _env("GOOGLE_SERVICE_ACCOUNT_JSON", "GOOGLE_DOC_ID")
-    if missing:
-        return _missing(2, "GOOGLE doc", missing)
-    try:
-        from google.oauth2.service_account import Credentials
-        from googleapiclient.discovery import build
-        creds = Credentials.from_service_account_info(json.loads(values["GOOGLE_SERVICE_ACCOUNT_JSON"]),
-                                                      scopes=["https://www.googleapis.com/auth/documents.readonly"])
-        doc = build("docs", "v1", credentials=creds, cache_discovery=False).documents().get(
-            documentId=values["GOOGLE_DOC_ID"], fields="title").execute()
-    except Exception as e:                             # noqa: BLE001
-        return result(2, "GOOGLE doc", FAIL, f"the Doc would not open ({_error(e)}): check GOOGLE_DOC_ID and share "
-                                             f"the Doc with the service account (Viewer is enough).")
-    return result(2, "GOOGLE doc", PASS, f"Doc opened ({len(doc.get('title', ''))}-character title).")
 
 
 def check_anthropic(profile):
@@ -435,8 +476,9 @@ def check_usajobs(profile):
                  params={"Keyword": "CIO", "ResultsPerPage": 1})
 
 
-PHASE2 = (check_gmail_imap, check_gmail_smtp, check_google, check_google_doc, check_anthropic,
-          check_adzuna, check_rapidapi, check_usajobs)
+PHASE2 = ((check_gmail_imap, check_gmail_smtp, check_google)
+          + tuple(extras.get("DOCTOR_PHASE2_AFTER_SHEET", ()))      # PUB-23: maintainer-only (extras.py)
+          + (check_anthropic, check_adzuna, check_rapidapi, check_usajobs))
 
 
 def phase2():

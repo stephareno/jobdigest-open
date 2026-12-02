@@ -24,6 +24,9 @@ for _name in ("GOOGLE_SERVICE_ACCOUNT_JSON", "GOOGLE_SHEET_ID", "GMAIL_APP_PASSW
               "ANTHROPIC_API_KEY", "ADZUNA_APP_ID", "ADZUNA_API_KEY", "RAPIDAPI_KEY", "USAJOBS_API_KEY"):
     if os.environ.get(_name):
         os.environ[_name] = "test"
+# PUB-23: the sign-in token must start unset, or every Google caller would take
+# the sign-in path; a test that wants it sets its own with monkeypatch.
+os.environ.pop("GOOGLE_OAUTH_REFRESH_TOKEN", None)
 
 import pytest
 
@@ -102,6 +105,11 @@ def _no_live_google_sheet(monkeypatch):
         import sheets
     except Exception:                                    # noqa: BLE001 -- a test that stubs gspread imports it later
         return
+    try:                                                 # PUB-23: nor the Google sign-in browser flow
+        import google_auth
+        monkeypatch.setattr(google_auth, "_run_flow", _refuser("google_auth._run_flow"))
+    except Exception:                                    # noqa: BLE001
+        pass
     monkeypatch.setattr(sheets, "_get_spreadsheet", _refuser("sheets._get_spreadsheet"))
     monkeypatch.setattr(sheets, "_get_sheet", _refuser("sheets._get_sheet"))
 

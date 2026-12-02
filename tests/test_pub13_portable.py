@@ -91,8 +91,10 @@ def test_a_path_alone_is_not_a_reason():
 
 
 def test_unset_ids_are_named():
-    assert ep.unscanned({"GOOGLE_DOC_ID": "x"}) == ["GOOGLE_SHEET_ID"]
-    assert ep.unscanned({"GOOGLE_DOC_ID": "x", "GOOGLE_SHEET_ID": "y"}) == []
+    names = ep.resource_id_vars()
+    assert names[0] == "GOOGLE_SHEET_ID"
+    assert ep.unscanned({}) == list(names)
+    assert ep.unscanned({n: "x" for n in names}) == []
 
 
 # --- Corrections ------------------------------------------------------------------------

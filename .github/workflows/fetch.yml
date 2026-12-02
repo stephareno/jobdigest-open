@@ -147,6 +147,7 @@ jobs:
           USAJOBS_API_KEY: ${{ secrets.USAJOBS_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          GOOGLE_OAUTH_REFRESH_TOKEN: ${{ secrets.GOOGLE_OAUTH_REFRESH_TOKEN }}
           GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
           RUN_KIND: ${{ github.event_name == 'schedule' && 'schedule' || ((inputs.scheduled == true || inputs.scheduled == 'true') && 'trigger' || 'manual') }}
         # A manual dispatch always takes the daily sources; scheduled runs take

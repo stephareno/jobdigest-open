@@ -325,28 +325,11 @@ def test_new_failure_written_with_no_rows_writes_no_file():
 
 # ------------------------------------------------------ status updates wait
 
-def test_applied_seed_skips_an_entry_whose_row_is_only_in_a_retry_file(monkeypatch, capsys):
-    from sources import applied_doc
-    row = sheets.main_row_data(_job(URLS[0], company="Acme", title="Director of IT"))
-    _write("2026-11-04-1.json", [{"tab": SHEET_NAME, "row": row}], "2026-11-04T10:00:00+00:00")
-    appended = []
-    monkeypatch.setattr(sheets, "ensure_columns", lambda names: None)
-    monkeypatch.setattr(sheets, "get_index_rows", lambda: [])
-    monkeypatch.setattr(sheets, "append_applied_row", lambda *a: appended.append(a) or 2)
-    monkeypatch.setattr(applied_doc, "read_entries", lambda: [
-        {"heading": "12 Acme - Director of IT", "body": "Applied 11/3/2026"},
-        {"heading": "13 Beta - VP IT", "body": "Applied 11/3/2026"}])
-    applied_doc.seed_from_doc()
-    assert [a[0] for a in appended] == ["Beta"]                        # Acme waits for its row
-    assert "SKIPPED Acme — Director of IT: its row is waiting in state/sheet_retry/" in capsys.readouterr().out
-
-
 def test_inbox_readers_log_the_waiting_postings(monkeypatch, capsys):
     _write("2026-11-04-1.json", _rows(URLS[0], URLS[1]), "2026-11-04T10:00:00+00:00")
-    monkeypatch.setitem(sys.modules, "sources.applied_doc", types.SimpleNamespace(seed_from_doc=lambda: None))
     monkeypatch.setitem(sys.modules, "sources.status_email",
                         types.SimpleNamespace(check_status_emails=lambda: None))
-    main.run_inbox_readers({"applied_doc": {"enabled": False}, "status_tracking": {"enabled": True}})
+    main.run_inbox_readers({"status_tracking": {"enabled": True}})
     assert ("[SheetRetry] 2 postings waiting in state/sheet_retry/ are not on the Sheet yet: "
             "status updates for them are skipped until they are written") in capsys.readouterr().out
 

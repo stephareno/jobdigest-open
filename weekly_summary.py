@@ -15,6 +15,7 @@
 #   python weekly_summary.py --dry-run --as-of 2026-10-10   # as if run that day
 #   python weekly_summary.py --scheduled        # the workflow's schedule: run (PUB-08 slot guard)
 
+import extras
 import argparse
 import html
 import os
@@ -59,7 +60,6 @@ STATUS_VALUES = {config.STATUS_NEW, config.STATUS_INTERESTED, STATUS_APPLIED,
                  STATUS_INTERVIEWING, STATUS_REJECTED, STATUS_DECLINED,
                  config.STATUS_CLOSED, config.STATUS_NO_ACTION}
 
-INDEX_DOC_SOURCE = "applied_doc"   # the source key; the Sheet shows "Index Doc"
 LATEST_REJECTED_SHOWN = 3
 # PUB-04: scoring.summary_model when the profile sets one, else scoring.model.
 READING_MODEL = (profile_loader.active()["scoring"].get("summary_model")
@@ -123,23 +123,9 @@ def status_date_of(row):
 
 
 def needs_fixing(row):
-    """True for an Index Doc row whose heading did not parse into Company and
-    Title (the TRK-10 rows). One test, kept here:
-      - Title blank,
-      - Title equal to a Status value (the heading's tail landed in Title),
-      - Company containing " - " or starting with "-" (the split missed),
-      - square brackets unbalanced in Company or Title (a "[a | b]" heading
-        split down the middle).
-    Rows from other sources are never flagged; their Company and Title come
-    from the posting, not from a heading parse."""
-    if config.source_key(_text(row, "Source")) != INDEX_DOC_SOURCE:
-        return False
-    company, title = _text(row, "Company"), _text(row, "Job Title")
-    if not title or title.lower() in {s.lower() for s in STATUS_VALUES}:
-        return True
-    if " - " in company or company.startswith("-"):
-        return True
-    return any(text.count("[") != text.count("]") for text in (company, title))
+    """True for a row a maintainer-only reader wrote whose Company and Title
+    need fixing by hand (extras.py). Never true in the public template."""
+    return extras.get("weekly_needs_fixing", lambda *a: False)(row, STATUS_VALUES, _text, config.source_key)
 
 
 def _who(row):
@@ -189,8 +175,10 @@ def build_summary(rows, run_date, skip_stats=(0, 0), read_declines=None, alert_e
     for r in applied:
         s = score_of(r)
         out.append(f"  {_who(r)} ({s if s is not None else 'no score'})")
-    if any(score_of(r) is None for r in applied):
-        out.append('  "No score" = added from the Index Doc, no digest row matched.')
+    # PUB-23: the maintainer's legend for an unscored Applied row (extras.py); none in the public template.
+    unscored_note = extras.get("WEEKLY_UNSCORED_NOTE", None)
+    if unscored_note and any(score_of(r) is None for r in applied):
+        out.append(unscored_note)
     out.append("")
 
     # Rejections and interview activity: Status Date only.
@@ -231,13 +219,14 @@ def build_summary(rows, run_date, skip_stats=(0, 0), read_declines=None, alert_e
             out.extend(["", paragraph])
     out.append("")
 
-    # Needs a look: malformed Index Doc rows (to date) and unscored Applied rows (this week).
+    # Needs a look: rows to fix by hand (to date; maintainer-only, extras.py) and unscored Applied rows (this week).
     broken = [(i + 2, r) for i, r in enumerate(rows) if needs_fixing(r)]
     unscored = sum(1 for r in applied if score_of(r) is None)
     if broken or unscored:
         out.append("Needs a look")
         if broken:
-            out.append(f"  {len(broken)} Index Doc row{'s' if len(broken) != 1 else ''} did not parse "
+            label = extras.get("WEEKLY_NEEDS_FIXING_LABEL", "row")
+            out.append(f"  {len(broken)} {label}{'s' if len(broken) != 1 else ''} did not parse "
                        "and need fixing by hand:")
             out.extend(f'    Row {n}: "{_text(r, "Company")} | {_text(r, "Job Title")}"' for n, r in broken)
         if unscored:

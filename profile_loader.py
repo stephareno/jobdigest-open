@@ -15,6 +15,7 @@
 # tiers (PUB-03), the title gate, industries, pay, scores and model (PUB-04).
 # PUB-05 switches the remaining source and delivery settings.
 
+import extras
 import functools
 import os
 import re
@@ -37,7 +38,7 @@ SCHEMA_VERSION = 1
 
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 # Modules in sources/ that are not job sources: they update existing Sheet rows.
-NON_FETCH_MODULES = {"__init__", "applied_doc", "status_email"}
+NON_FETCH_MODULES = {"__init__", "status_email"}
 # candidate.pronouns -> the forms the prompts use (prompt_template.py).
 # verb_s ends a present-tense verb: "she admires", "they admire".
 PRONOUNS = {
@@ -64,7 +65,6 @@ DEFAULTS = {
     "roles.rationale_example": "Likely the top seat in its department (no one above it). Owns the function end to end: strategy, budget, team, vendors, core systems.",
     # PUB-10: the inbox readers are opt-in.
     "sources.status_tracking.enabled": False,
-    "sources.applied_doc.enabled": False,
     "sources.company_lists": [],
     # PUB-12: the example profile's cap; a profile written before PUB-12 gets it too.
     "scoring.max_calls_per_run": 150,
@@ -76,7 +76,7 @@ DEFAULTS = {
     "sources.linkedin_email.fetch_pages": False,
 }
 # Sections the profile may leave out (their DEFAULTS apply).
-OPTIONAL_SECTIONS = {"location.work_models", "sources.status_tracking", "sources.applied_doc",
+OPTIONAL_SECTIONS = {"location.work_models", "sources.status_tracking",
                      "sources.bespoke", "sources.linkedin_email"}
 # Fields a release renamed: the old name is reported with its new one.
 RENAMED = {"roles.target_function": "roles.target_department",           # PUB-10
@@ -235,7 +235,6 @@ SCHEMA = {
         "enabled": Field("map", item="bool"),
         # PUB-10: the two inbox readers, which update Sheet rows and fetch no postings.
         "status_tracking": {"enabled": Field("bool", optional=True)},
-        "applied_doc": {"enabled": Field("bool", optional=True)},
         # REV-06: Bespoke extraction calls per fetch run (default config.BESPOKE_MAX_EXTRACTIONS_PER_RUN)
         "bespoke": {"max_extractions_per_run": Field("int", sign="positive", optional=True)},
         # PUB-11: company lists (company_lists.py): [{file, tier, filter}]
@@ -265,6 +264,11 @@ SCHEMA = {
         "allow_public_repo": Field("bool", optional=True),
     },
 }
+
+# PUB-23: profile fields of maintainer-only features (extras.py); none in the public template.
+DEFAULTS.update(extras.get("PROFILE_DEFAULTS", {}))
+OPTIONAL_SECTIONS |= set(extras.get("PROFILE_OPTIONAL_SECTIONS", ()))
+SCHEMA["sources"].update(extras.get("profile_sources_schema", lambda field: {})(Field))
 
 
 # --- Structural checks ---------------------------------------------------------
@@ -835,8 +839,8 @@ def summary(profile):
         f"Comp:        floor ${comp['floor']:,} ({_outcome(comp['floor_adjustment'])}), "
         f"stretch ${comp['stretch']:,} (+{comp['stretch_adjustment']}), no stated pay {_outcome(comp['unstated'])}",
         f"Sources:     {len(on)} enabled: {', '.join(on)}" + (f"; off: {', '.join(off)}" if off else ""),
-        f"Readers:     status tracking {'on' if profile['sources']['status_tracking']['enabled'] else 'off'}, "
-        f"applied doc {'on' if profile['sources']['applied_doc']['enabled'] else 'off'}",
+        f"Readers:     status tracking {'on' if profile['sources']['status_tracking']['enabled'] else 'off'}"
+        + extras.get("profile_readers_summary", lambda p: "")(profile),
         f"Delivery:    by {delivery['digest_time_local']} {delivery['timezone']} on {days} "
         f"to {delivery['email_to']}; weekly summary {delivery['weekly_summary_day']} "
         f"{delivery.get('weekly_summary_time_local') or '08:00'}",

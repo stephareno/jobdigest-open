@@ -349,8 +349,10 @@ def test_doctor_header_check_disqualified():
 
 def test_doctor_sheet_check_returns_both_header_rows(monkeypatch):
     """check_google adds one header line per tab (phase 2 and no-phase)."""
-    src = inspect.getsource(doctor.check_google)
+    src = inspect.getsource(doctor._with_headers)     # PUB-23: both Google paths end here
     assert "header_check(title, row1)" in src
+    assert "_with_headers(" in inspect.getsource(doctor._check_sheet_by_sign_in)
+    assert "_with_headers(" in inspect.getsource(doctor._check_sheet_by_service_account)
     assert "out.extend(got if isinstance(got, list) else [got])" in inspect.getsource(doctor.phase2)
 
 

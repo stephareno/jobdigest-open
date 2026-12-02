@@ -61,6 +61,8 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             main.py
+            extras.py
+            maintainer/
             cli.py
             envfile.py
             sheet_layout.py
@@ -199,8 +201,8 @@ jobs:
           RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          GOOGLE_OAUTH_REFRESH_TOKEN: ${{ secrets.GOOGLE_OAUTH_REFRESH_TOKEN }}
           GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
-          GOOGLE_DOC_ID: ${{ secrets.GOOGLE_DOC_ID }}
           # REV-11: schedule | trigger (scheduled=true) | manual; a manual run
           # adds no skipped day and leaves the alert-only email to a scheduled one.
           RUN_KIND: ${{ github.event_name == 'schedule' && 'schedule' || ((inputs.scheduled == true || inputs.scheduled == 'true') && 'trigger' || 'manual') }}

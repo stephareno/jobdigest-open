@@ -25,21 +25,20 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 ENV_PATH = os.path.join(ROOT, ".env")
 EXAMPLE_PATH = os.path.join(ROOT, ".env.example")
 
-# name; needed: "required", "optional" or the profile switch it unlocks ("sources.enabled.adzuna",
-# "sources.applied_doc"); where: how to get it; purpose: one line.
+# name; needed: "required", GOOGLE (one of the two Google credentials), "optional" or
+# the profile switch it unlocks ("sources.enabled.adzuna"); where: how to get it;
+# purpose: one line.
 Secret = namedtuple("Secret", "name needed where purpose")
 REQUIRED = "required"
+GOOGLE = "google"           # PUB-23: set one; the sign-in token wins when both are set
 
 SECRETS = (
     Secret("ANTHROPIC_API_KEY", REQUIRED,
            "console.anthropic.com > API Keys > Create Key",
            "scores each new posting (one Claude call per posting)"),
-    Secret("GOOGLE_SERVICE_ACCOUNT_JSON", REQUIRED,
-           "Google Cloud console > IAM & Admin > Service Accounts > Keys > Add key (JSON); "
-           "paste the whole file on one line, in single quotes",
-           "the service account that reads and writes the Sheet"),
     Secret("GOOGLE_SHEET_ID", REQUIRED,
-           "the long ID in the Sheet's URL, between /d/ and /edit; share the Sheet with the "
+           "written by python main.py sheet-init when it creates the Sheet; with a service account, "
+           "the long ID in your Sheet's URL between /d/ and /edit, and share the Sheet with the "
            "service account's client_email as Editor",
            "the Sheet every scored posting is logged to"),
     Secret("GMAIL_ADDRESS", REQUIRED,
@@ -48,6 +47,15 @@ SECRETS = (
     Secret("GMAIL_APP_PASSWORD", REQUIRED,
            "myaccount.google.com/apppasswords (needs 2-Step Verification on the account)",
            "the SMTP and IMAP login for GMAIL_ADDRESS (never the account password)"),
+    Secret("GOOGLE_OAUTH_REFRESH_TOKEN", GOOGLE,
+           "python main.py google-login (sign in to Google once; it writes the value here)",
+           "Google sign-in, the default: the agent creates and uses its own Sheet and can see no "
+           "other file in your Drive"),
+    Secret("GOOGLE_SERVICE_ACCOUNT_JSON", GOOGLE,
+           "Google Cloud console > IAM & Admin > Service Accounts > Keys > Add key (JSON); "
+           "paste the whole file on one line, in single quotes",
+           "the alternative to signing in, if you would rather not sign in to an app or want the "
+           "agent to use a Sheet you already have: a service account that reads and writes it"),
     Secret("ADZUNA_APP_ID", "sources.enabled.adzuna",
            "developer.adzuna.com > Dashboard > API Access Details",
            "the Adzuna job search API (with ADZUNA_API_KEY)"),
@@ -60,10 +68,6 @@ SECRETS = (
     Secret("USAJOBS_API_KEY", "sources.enabled.usajobs",
            "developer.usajobs.gov/apirequest, registered to GMAIL_ADDRESS",
            "federal postings from the USAJOBS API"),
-    Secret("GOOGLE_DOC_ID", "sources.applied_doc",
-           "the ID in your job-index Google Doc's URL, between /d/ and /edit; share the Doc "
-           "with the service account (Viewer is enough)",
-           "seeds Applied rows in the Sheet from the jobs listed in that Doc"),
     Secret("CRONJOB_API_KEY", "optional",
            "cron-job.org (free account) > Settings > API > Create API key",
            "on-time runs: python main.py trigger-setup creates the cron-job.org jobs with it (REV-12)"),
@@ -76,12 +80,16 @@ SECRETS = (
            "sends the weekly summary here instead of delivery.email_to"),
 )
 
-NAMES = tuple(s.name for s in SECRETS)
+# PUB-23: SECRETS is the public table (.env.example). ALL_SECRETS adds the
+# maintainer-only ones (extras.py), so doctor still knows and scrubs them.
+import extras                                          # noqa: E402 -- stdlib only, like this file
+ALL_SECRETS = SECRETS + tuple(extras.get("env_secrets", lambda secret: ())(Secret))
+NAMES = tuple(s.name for s in ALL_SECRETS)
 _KEY_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 def secret(name):
-    return next(s for s in SECRETS if s.name == name)
+    return next(s for s in ALL_SECRETS if s.name == name)
 
 
 def _value(raw):
@@ -128,6 +136,36 @@ def load(path=ENV_PATH, environ=None):
     return loaded
 
 
+def set_value(name, value, path=ENV_PATH):
+    """PUB-23: write NAME=value into the .env at `path`: replace the first line
+    that sets NAME (with or without "export "), else append one. Every other
+    line is kept as it was. A new file is created readable by its owner only.
+    Never prints the value. Returns "updated" or "added"."""
+    if not _KEY_RE.fullmatch(name) or "\n" in value or "\r" in value:
+        raise ValueError(f"set_value: refusing to write {name!r} (bad name or a newline in the value)")
+    line = f"{name}={value}"
+    pattern = re.compile(rf"^\s*(export\s+)?{re.escape(name)}\s*=")
+    lines = []
+    if os.path.isfile(path):
+        with open(path) as fh:
+            lines = fh.read().splitlines()
+    for i, existing in enumerate(lines):
+        if pattern.match(existing):
+            lines[i] = line
+            how = "updated"
+            break
+    else:
+        lines.append(line)
+        how = "added"
+    tmp = f"{path}.tmp"
+    with open(tmp, "w", opener=lambda p, flags: os.open(p, flags, 0o600)) as fh:
+        fh.write("\n".join(lines) + "\n")
+    if os.path.isfile(path):
+        os.chmod(tmp, os.stat(path).st_mode & 0o777)
+    os.replace(tmp, path)
+    return how
+
+
 def example_text():
     """The .env.example file, generated from SECRETS."""
     lines = [
@@ -140,6 +178,8 @@ def example_text():
         "# Actions secrets with the same names instead.",
     ]
     groups = (("Required", [s for s in SECRETS if s.needed == REQUIRED]),
+              ("Google access: set one (sign-in is the default; if both are set, the sign-in token is used)",
+               [s for s in SECRETS if s.needed == GOOGLE]),
               ("Optional: each unlocks one source or switch", [s for s in SECRETS if s.needed.startswith("sources.")]),
               ("Optional", [s for s in SECRETS if s.needed == "optional"]))
     for title, items in groups:

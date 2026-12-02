@@ -317,8 +317,6 @@ sources:
     wellfound: false
   status_tracking:
     enabled: true
-  applied_doc:
-    enabled: true
   bespoke:
     max_extractions_per_run: 60
   company_lists:

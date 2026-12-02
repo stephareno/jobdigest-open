@@ -95,6 +95,8 @@ profile.example.yaml
 docs/PRD.md
 docs/SETUP_GUIDE.md
 docs/index.html
+# PUB-23: the privacy policy the Google sign-in screen links to (stephareno.github.io/jobdigest-open/privacy.html).
+docs/privacy.html
 # Empty: Pages serves docs/ as-is, with no Jekyll pass (PUB-20).
 docs/.nojekyll
 docs/assets/

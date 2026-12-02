@@ -37,9 +37,14 @@ with the file and line.
 
 The denylist is read at run time, never written here: the candidate's name,
 short name, email addresses, employer and LinkedIn label from the committed
-profile.yaml, the repo owner and name from the origin remote, GOOGLE_DOC_ID and
-GOOGLE_SHEET_ID if set (a WARN line says when one is not, so it was not scanned
-for), and any --deny values.
+profile.yaml, the repo owner and name from the origin remote, the resource IDs in
+resource_id_vars() if set (a WARN line says when one is not, so it was not
+scanned for), and any --deny values.
+
+PUB-23: a line in a shipped file that ends with "# maintainer-only" is dropped
+(strip_maintainer_lines), and --check fails if the exported tree names the
+maintainer-only feature kept in maintainer/ (private_term_hits). The
+maintainer/ package itself ships under no allowlist line.
 """
 
 from __future__ import annotations
@@ -123,6 +128,7 @@ PLACEHOLDER = "# {name}\n\nTo be written (PUB-07: the public docs item owes this
 # PUB-15: the public repository's address in the docs until it exists.
 REPO_PLACEHOLDER = "OWNER/REPO"
 PAGES_PLACEHOLDER = "OWNER.github.io/REPO"   # PUB-22: the project page address
+PAGES_DOMAIN_PLACEHOLDER = "OWNER.github.io"   # PUB-23: the Pages domain alone (the Google sign-in screen)
 GUIDE = "docs/SETUP_GUIDE.md"      # the setup guide (PUB-15), with docs/public/ the docs a label example may appear in
 REPO_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?/[A-Za-z0-9._-]+")
 
@@ -340,10 +346,12 @@ def _placeholder_files(out: Path) -> list[str]:
 
 
 def fill_repo(out: Path, repo: str) -> int:
-    """Replace OWNER/REPO with the public repository, and OWNER.github.io/REPO with
-    its project page, in every non-Python file; returns the count."""
+    """Replace OWNER/REPO with the public repository, OWNER.github.io/REPO with
+    its project page and a bare OWNER.github.io with its Pages domain (PUB-23),
+    in every non-Python file; returns the count."""
     owner, name = repo.split("/")
-    pairs = [(PAGES_PLACEHOLDER, f"{owner}.github.io/{name}"), (REPO_PLACEHOLDER, repo)]
+    pairs = [(PAGES_PLACEHOLDER, f"{owner}.github.io/{name}"), (PAGES_DOMAIN_PLACEHOLDER, f"{owner}.github.io"),
+             (REPO_PLACEHOLDER, repo)]
     n = 0
     for rel in _placeholder_files(out):
         data = (out / rel).read_bytes()
@@ -357,12 +365,12 @@ def fill_repo(out: Path, repo: str) -> int:
 
 
 def repo_addresses(repo: str | None) -> tuple[str, ...]:
-    """The text fill_repo writes, which the scrub does not count: the repository
-    and its project page."""
+    """The text fill_repo writes, which the scrub does not count: the repository,
+    its project page and its Pages domain."""
     if not repo:
         return ()
     owner, name = repo.split("/")
-    return (f"{owner}.github.io/{name}", repo)
+    return (f"{owner}.github.io/{name}", f"{owner}.github.io", repo)
 
 
 def check_placeholders(out: Path, repo: str | None) -> list[str]:
@@ -377,12 +385,12 @@ def check_placeholders(out: Path, repo: str | None) -> list[str]:
 
 
 def placeholder_hits(out: Path) -> list[str]:
-    """file:line for every OWNER/REPO or OWNER.github.io/REPO left in the export's non-Python files."""
+    """file:line for every OWNER/REPO or OWNER.github.io(/REPO) left in the export's non-Python files."""
     hits = []
     for rel in _placeholder_files(out):
         text = (out / rel).read_bytes().decode("utf-8", errors="replace")
         for n, line in enumerate(text.splitlines(), 1):
-            if REPO_PLACEHOLDER in line or PAGES_PLACEHOLDER in line:
+            if REPO_PLACEHOLDER in line or PAGES_DOMAIN_PLACEHOLDER in line:
                 hits.append(f"{rel}:{n}")
     return hits
 
@@ -520,16 +528,67 @@ def denylist(extra: list[str]) -> list[tuple[str, str, frozenset[str]]]:
         items.append(("LinkedIn label", label, example_ok))
     owner, repo = origin_owner_repo()
     items += [("repo owner", owner, licence), ("repo name", repo, licence)]
-    for var in ("GOOGLE_DOC_ID", "GOOGLE_SHEET_ID"):
+    for var in resource_id_vars():
         if os.environ.get(var):
             items.append((var, os.environ[var], frozenset()))
     items += [("--deny", v, frozenset()) for v in extra]
     return [(l, v, e) for l, v, e in items if v]
 
 
+def resource_id_vars() -> tuple[str, ...]:
+    """The environment variables holding per-user resource IDs the scrub looks
+    for: the Sheet's, plus the maintainer-only ones (extras.py, PUB-23)."""
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    import extras
+    return ("GOOGLE_SHEET_ID",) + tuple(extras.get("EXPORT_SCRUB_ENV", ()))
+
+
 def unscanned(environ) -> list[str]:
     """The resource IDs the scrub cannot look for, because they are not set."""
-    return [var for var in ("GOOGLE_DOC_ID", "GOOGLE_SHEET_ID") if not environ.get(var)]
+    return [var for var in resource_id_vars() if not environ.get(var)]
+
+
+# --- PUB-23: the maintainer-only feature stays out ---------------------------------
+
+MAINTAINER_MARK = "# maintainer-only"
+# The terms of the maintainer-only feature (CLAUDE.md, PUB-23), any case. Each is
+# spelled with a character class so this file never matches its own rule.
+# Each is spelled with a character class so this shipped file never matches itself.
+PRIVATE_TERMS = re.compile(r"index[ _]doc|applied[_]doc|google[_]doc[_]id|append[_]jd", re.I)
+
+
+def strip_maintainer_lines(out: Path) -> int:
+    """Drop every line ending in MAINTAINER_MARK from the shipped text files
+    (daily.yml's maintainer-only secret); returns how many."""
+    n = 0
+    for rel in list_files(out):
+        path = out / rel
+        try:
+            text = path.read_text()
+        except (UnicodeDecodeError, ValueError):
+            continue
+        lines = text.splitlines(keepends=True)
+        kept = [line for line in lines if not line.rstrip().endswith(MAINTAINER_MARK)]
+        if len(kept) != len(lines):
+            path.write_text("".join(kept))
+            n += len(lines) - len(kept)
+    return n
+
+
+def private_term_hits(out: Path) -> list[str]:
+    """file:line (or file: in the path) for every maintainer-only term left in
+    the exported tree."""
+    hits = []
+    for rel in list_files(out):
+        if PRIVATE_TERMS.search(rel):
+            hits.append(f"{rel}: in the path")
+        text = (out / rel).read_bytes().decode("utf-8", errors="replace")
+        for n, line in enumerate(text.splitlines(), 1):
+            m = PRIVATE_TERMS.search(line)
+            if m:
+                hits.append(f"{rel}:{n}: '{m.group(0)}'")
+    return hits
 
 
 # PUB-22: the maintainer's name may appear in LICENSE and in exactly two blocks:
@@ -653,6 +712,7 @@ def main(argv=None) -> int:
         tar.extractall(out, filter="data")
     log(f"copied {len(files)} allowlisted files")
 
+    log(f"maintainer-only lines dropped: {strip_maintainer_lines(out)}")
     excluded = drop_unrunnable_tests(out, set(tracked))
     for rel, gone in excluded.items():
         log(f"excluded {rel}: imports {', '.join(gone)}, which does not ship")
@@ -714,6 +774,13 @@ def main(argv=None) -> int:
     log(f"check: scrub: {len(hits)} hit(s)")
     if hits:
         failures.append(f"scrub found {len(hits)} hit(s)")
+
+    private = private_term_hits(out)
+    for hit in private:
+        print(f"  {hit}")
+    log(f"check: maintainer-only terms: {len(private)} hit(s)")
+    if private:
+        failures.append(f"maintainer-only terms found {len(private)} time(s)")
 
     ok, detail = gitleaks(out)
     log(f"check: {detail}")

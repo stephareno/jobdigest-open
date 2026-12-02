@@ -6,7 +6,7 @@ day-of-week field); the slot guard (on-slot run proceeds, its DST twin exits 0
 before any file or network access, including on the two switch mornings and
 hours into the queue; workflow_dispatch ignores it) for main.py digest and
 weekly_summary.py; `cron --write` idempotent and touching only the schedule
-block; delivery.weekly_summary_time_local validation; the applied_doc model.
+block; delivery.weekly_summary_time_local validation.
 No network access.
 """
 
@@ -300,7 +300,3 @@ def test_weekly_summary_time_may_be_left_out():
     assert profile_loader.validate(data) == []
 
 
-def test_applied_doc_uses_the_scoring_model():
-    from sources import applied_doc
-    assert applied_doc.MODEL == profile_loader.active()["scoring"]["model"]
-    assert "model=PROFILE_MODEL" not in (ROOT / "sources" / "applied_doc.py").read_text()

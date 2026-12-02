@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy Policy · Job Digest Agent</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* The public page's look (index.html), reduced to what a text page needs. */
+:root {
+  --bg: #f6f5f1; --surface: #ffffff; --surface-2: #edebe4; --fg: #1f2328; --muted: #5d6470; --line: #d6d3ca;
+  --engine: #3b556e;
+  --font-body: "Public Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #15181c; --surface: #1d2126; --surface-2: #262b31; --fg: #e8e6df; --muted: #a2a8b1; --line: #343a42;
+    --engine: #9db6cf; color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--fg); font-family: var(--font-body); font-size: 15.5px; line-height: 1.55;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 0 56px; }
+.wrap { max-width: 760px; margin: 0 auto; }
+header { padding-block: 40px 8px; }
+.eyebrow { font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+h1 { font-size: 34px; line-height: 1.15; font-weight: 700; margin: 6px 0 10px; letter-spacing: -0.015em; }
+.lede { font-size: 17px; color: var(--muted); max-width: 62ch; margin: 0; }
+h2 { font-size: 21px; font-weight: 700; margin: 0 0 10px; letter-spacing: -0.01em; }
+p, li { max-width: 70ch; }
+p { margin: 0 0 10px; }
+ul { margin: 0 0 10px; padding-left: 20px; }
+section { margin-top: 32px; padding-top: 24px; border-top: 1px solid var(--line); }
+a { color: var(--engine); }
+code { font-family: var(--font-mono); font-size: 0.92em; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; }
+footer { margin-top: 40px; color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <div class="eyebrow">Job Digest Agent · privacy</div>
+  <h1>Privacy policy</h1>
+  <p class="lede">Job Digest Agent is open-source software that runs on your own GitHub account and your own computer. This page covers its Google sign-in, which the app's Google screen calls "Job Digest Agent". Last updated December 2026.</p>
+</header>
+
+<section>
+  <h2>What the app can reach</h2>
+  <p>When you run <code>python main.py google-login</code>, Google asks you for one permission: to see, edit, create and delete only the specific Google Drive files you use with this app. The agent uses it to create one Google Sheet (<code>python main.py sheet-init</code>) and then to read and write that Sheet.</p>
+  <p>The app can reach only the Sheet it creates. It cannot see, open or list any other file in your Google Drive, and it asks for no other Google data.</p>
+</section>
+
+<section>
+  <h2>What it does with the Sheet</h2>
+  <ul>
+    <li>It writes a row for each job posting it scores: title, company, location, pay, score, the reason for the score, the source and the link.</li>
+    <li>It reads the Sheet back to avoid repeating a posting, to update the Status of a row, and to build your weekly summary.</li>
+    <li>Once a week, the notes you wrote on rows you marked Declined are sent to the scoring model provider you configured, only to write the summary paragraph you receive. Nothing else from the Sheet is sent to anyone.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>Where the sign-in token is stored</h2>
+  <p>The sign-in produces a token that lets the agent use that one permission without asking you again. It is stored only in your own <code>.env</code> file on your computer and in your own GitHub secret (<code>GOOGLE_OAUTH_REFRESH_TOKEN</code>) in your own repository, which you add yourself.</p>
+</section>
+
+<section>
+  <h2>What the maintainer receives</h2>
+  <p>Nothing. The maintainer of Job Digest Agent runs no server and receives no data: no copy of your token, your Sheet or anything in it, and no analytics or telemetry. The software talks to Google directly, from your computer and from GitHub Actions in your own repository.</p>
+</section>
+
+<section>
+  <h2>Google API Services User Data Policy</h2>
+  <p>Job Digest Agent's use and transfer of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener">Google API Services User Data Policy</a>, including the Limited Use requirements. Google data is used only to provide the features described on this page. This project never sells it, never uses it for advertising and never uses it to train AI models.</p>
+</section>
+
+<section>
+  <h2>How to revoke access</h2>
+  <p>Go to <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener">myaccount.google.com/permissions</a>, choose Job Digest Agent and remove its access. The token stops working at once. Then delete <code>GOOGLE_OAUTH_REFRESH_TOKEN</code> from your <code>.env</code> and from your repository's GitHub secrets. The Sheet stays in your Drive, owned by you; delete it there if you no longer want it.</p>
+</section>
+
+<section>
+  <h2>Questions</h2>
+  <p>Write to the support email shown on the Google sign-in screen.</p>
+</section>
+
+<footer>MIT licensed. <a href="index.html">How Job Digest Agent works</a>.</footer>
+</div>
+</body>
+</html>

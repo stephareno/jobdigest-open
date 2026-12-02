@@ -410,7 +410,6 @@ def test_digest_after_a_failed_fetch_run_carries_the_banner(pipeline, monkeypatc
     monkeypatch.setattr(main, "send_digest", emailer.send_digest)
     monkeypatch.setattr(main, "append_jobs", lambda jobs: None)
     monkeypatch.setattr(main, "append_disqualified_jobs", lambda jobs: None)
-    monkeypatch.setitem(sys.modules, "sources.applied_doc", types.SimpleNamespace(seed_from_doc=lambda: None))
     monkeypatch.setitem(sys.modules, "sources.status_email",
                         types.SimpleNamespace(check_status_emails=lambda: None))
     main.digest_run()

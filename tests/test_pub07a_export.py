@@ -63,7 +63,7 @@ def test_the_allowlist_file_selects_nothing_that_must_never_ship():
     files, _ = ep.select(patterns, tracked)
     assert ep.never_violations(files) == []
     names = {f.rsplit("/", 1)[-1] for f in files}
-    assert not names & {"append_jd.py", "rescore_dry_run.py", "build_companies_min.py"}
+    assert not names & {"rescore_dry_run.py", "build_companies_min.py"}
     for must_not in ("profile.yaml", "ROADMAP.md", "CLAUDE.md", "README.md", "connections.py",
                      "backfill_linkedin.py", "data/companies.yaml",
                      "tests/fixtures/scoring_prompt_v1.txt", "tests/fixtures/weekly_summary_prompt_v1.txt"):
@@ -201,7 +201,7 @@ def test_the_allowlist_ships_docs_as_two_documents_and_the_site():
                if p.is_file() and not {".git", ".venv", "__pycache__"} & set(p.parts)]
     files, _ = ep.select(patterns, tracked)
     docs = sorted(f for f in files if f.startswith("docs/") and not f.startswith("docs/assets/"))
-    assert docs == ["docs/.nojekyll", "docs/PRD.md", "docs/SETUP_GUIDE.md", "docs/index.html"]
+    assert docs == ["docs/.nojekyll", "docs/PRD.md", "docs/SETUP_GUIDE.md", "docs/index.html", "docs/privacy.html"]
     assert ep.layout_violations(files) == []
     assets = {f.split("/", 2)[2] for f in files if f.startswith("docs/assets/")}
     assert {"architecture.svg", "sample_digest.png", "sample_sheet.png", "sample_digest.html",

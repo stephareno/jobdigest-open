@@ -103,8 +103,6 @@ def pipeline(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "append_disqualified_jobs", lambda jobs: calls["disq"].extend(jobs))
     monkeypatch.setattr(main, "send_digest", lambda sections, **kw: calls["emails"].append(sections))
     monkeypatch.setattr(main, "get_unseen_jobs", lambda: [])
-    monkeypatch.setitem(sys.modules, "sources.applied_doc",
-                        types.SimpleNamespace(seed_from_doc=lambda: None))
     monkeypatch.setitem(sys.modules, "sources.status_email",
                         types.SimpleNamespace(check_status_emails=lambda: None))
     return calls, catalog

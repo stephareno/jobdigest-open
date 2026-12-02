@@ -27,7 +27,7 @@ def test_env_example_matches_the_secrets_table():
 def test_env_example_lists_every_secret_once_with_no_value():
     lines = (ROOT / ".env.example").read_text().splitlines()
     assigned = [l for l in lines if l and not l.startswith("#")]
-    assert assigned == [f"{name}=" for name in envfile.NAMES]
+    assert assigned == [f"{s.name}=" for s in envfile.SECRETS]   # the public table; extras.py adds none here
 
 
 def test_env_example_is_not_gitignored():
@@ -134,7 +134,7 @@ def sheet_env(monkeypatch):
 
 
 def _run(book, capsys):
-    code = sheet_init.main([], open_book=lambda info, sid: book)
+    code = sheet_init.main([], open_book=lambda sid: book)
     return code, capsys.readouterr().out
 
 
@@ -177,12 +177,22 @@ def test_sheet_init_completes_a_partial_header_on_an_empty_tab(sheet_env, capsys
     assert tab.values == [DISQUALIFIED_COLUMNS]
 
 
-def test_sheet_init_names_missing_variables(monkeypatch, capsys):
+def test_sheet_init_names_both_credentials_when_neither_is_set(monkeypatch, capsys):
     monkeypatch.delenv("GOOGLE_SERVICE_ACCOUNT_JSON", raising=False)
+    monkeypatch.delenv("GOOGLE_OAUTH_REFRESH_TOKEN", raising=False)
     monkeypatch.delenv("GOOGLE_SHEET_ID", raising=False)
-    assert sheet_init.main([], open_book=lambda *a: pytest.fail("must not open")) == 1
+    assert sheet_init.main([], open_book=lambda *a: pytest.fail("must not open"),
+                           create_book=lambda *a: pytest.fail("must not create")) == 1
     out = capsys.readouterr().out
-    assert "GOOGLE_SERVICE_ACCOUNT_JSON missing" in out and "GOOGLE_SHEET_ID missing" in out
+    assert "GOOGLE_OAUTH_REFRESH_TOKEN" in out and "GOOGLE_SERVICE_ACCOUNT_JSON" in out
+
+
+def test_sheet_init_on_the_service_account_names_a_missing_sheet_id(monkeypatch, capsys):
+    monkeypatch.setenv("GOOGLE_SERVICE_ACCOUNT_JSON", SA)
+    monkeypatch.delenv("GOOGLE_SHEET_ID", raising=False)
+    assert sheet_init.main([], open_book=lambda *a: pytest.fail("must not open"),
+                           create_book=lambda *a: pytest.fail("never creates on the service account")) == 1
+    assert "GOOGLE_SHEET_ID missing" in capsys.readouterr().out
 
 
 def test_sheet_init_is_dispatched_before_the_pipeline():
@@ -335,61 +345,47 @@ import types
 import yaml
 
 import doctor
+import extras
 import profile_loader
 
 
 def _with_sources(**changes):
     profile = profile_loader.with_defaults(profile_loader.active())
     for key, value in changes.items():
-        if key in ("status_tracking", "applied_doc"):
+        if key == "status_tracking" or key == extras.get("SOURCE_KEY", None):   # opt-in readers: sources.<key>.enabled
             profile["sources"][key]["enabled"] = value
         else:
             profile["sources"]["enabled"][key] = value
     return profile
 
 
-def test_the_example_turns_both_readers_off():
+def test_the_example_turns_the_inbox_reader_off():
     example = profile_loader.load(str(ROOT / "profile.example.yaml"))
     assert example["sources"]["status_tracking"]["enabled"] is False
-    assert example["sources"]["applied_doc"]["enabled"] is False
-    text = (ROOT / "profile.example.yaml").read_text()
-    assert "Reads the Gmail inbox of GMAIL_ADDRESS" in text and "Reads the Google Doc in GOOGLE_DOC_ID" in text
+    assert "Reads the Gmail inbox of GMAIL_ADDRESS" in (ROOT / "profile.example.yaml").read_text()
 
 
-def test_readers_default_off_when_the_profile_leaves_them_out():
+def test_the_inbox_reader_defaults_off_when_the_profile_leaves_it_out():
     raw = profile_loader.read()
-    del raw["sources"]["status_tracking"], raw["sources"]["applied_doc"]
+    del raw["sources"]["status_tracking"]
     assert profile_loader.validate(raw) == []
-    full = profile_loader.with_defaults(raw)
-    assert full["sources"]["status_tracking"] == {"enabled": False}
-    assert full["sources"]["applied_doc"] == {"enabled": False}
+    assert profile_loader.with_defaults(raw)["sources"]["status_tracking"] == {"enabled": False}
 
 
-@pytest.mark.parametrize("doc,status", [(True, True), (False, True), (True, False), (False, False)])
-def test_the_digest_runs_each_reader_only_when_enabled(monkeypatch, capsys, doc, status):
+@pytest.mark.parametrize("status", [True, False])
+def test_the_digest_runs_status_tracking_only_when_enabled(monkeypatch, capsys, status):
     import main
     ran = []
-    monkeypatch.setitem(sys.modules, "sources.applied_doc",
-                        types.SimpleNamespace(seed_from_doc=lambda: ran.append("doc")))
     monkeypatch.setitem(sys.modules, "sources.status_email",
                         types.SimpleNamespace(check_status_emails=lambda: ran.append("status")))
-    main.run_inbox_readers({"applied_doc": {"enabled": doc}, "status_tracking": {"enabled": status}})
-    assert ran == [n for n, on in (("doc", doc), ("status", status)) if on]
-    out = capsys.readouterr().out
-    assert ("sources.applied_doc.enabled is false" in out) == (not doc)
-    assert ("sources.status_tracking.enabled is false" in out) == (not status)
+    main.run_inbox_readers({"status_tracking": {"enabled": status}})
+    assert ("status" in ran) == status
+    assert ("sources.status_tracking.enabled is false" in capsys.readouterr().out) == (not status)
 
 
 def _clear_secrets(monkeypatch):
     for name in envfile.NAMES:
         monkeypatch.delenv(name, raising=False)
-
-
-def test_doctor_skips_the_doc_when_applied_doc_is_off(monkeypatch):
-    _clear_secrets(monkeypatch)
-    r = doctor.check_google_doc(_with_sources(applied_doc=False))
-    assert r["status"] == doctor.SKIP and "sources.applied_doc.enabled is false" in r["reason"]
-    assert doctor.check_google_doc(_with_sources(applied_doc=True))["status"] == doctor.FAIL
 
 
 def test_doctor_skips_imap_only_when_nothing_reads_the_inbox(monkeypatch):
@@ -437,7 +433,7 @@ def test_no_profile_note_and_optional_sources_fail(monkeypatch, capsys, tmp_path
     out = capsys.readouterr().out.strip().splitlines()
     assert out[0] == f"[phase 2] NOTE  {doctor.NO_PROFILE_NOTE}"
     assert doctor.NO_PROFILE_NOTE == "no profile yet; optional sources show FAIL until the setup interview marks them disabled"
-    assert any(" FAIL  ADZUNA " in l for l in out) and any(" FAIL  GOOGLE doc " in l for l in out)
+    assert any(" FAIL  ADZUNA " in l for l in out) and any(" FAIL  GOOGLE sheet " in l for l in out)
     doctor.main(["--phase", "2", "--json"])
     assert json.loads(capsys.readouterr().out)[0] == {"note": doctor.NO_PROFILE_NOTE}
     doctor.main(["--phase", "3"])
@@ -767,17 +763,18 @@ def _denylist():
     """The maintainer's personal values where profile.yaml exists (the test
     profile's in an export), read at test time so the test file itself carries
     none: candidate name, short name, email, the employers named in the
-    background ("... at Acme.ai"), and GOOGLE_DOC_ID when it is set in the
-    environment."""
+    background ("... at Acme.ai"), and any extra resource ID the export
+    scrubs (extras.py) when it is set in the environment."""
     path = ROOT / "profile.yaml"
     raw = profile_loader.read(str(path) if path.exists() else profile_loader.DEFAULT_PATH)
     c = raw["candidate"]
     values = {c["display_name"], c["short_name"], raw["delivery"]["email_to"]}
     for employer in re.findall(r"\bat ([A-Z][\w&.-]*(?: [A-Z][\w&.-]*)*)", c["background"]):
         values |= {employer, employer.split(".")[0]}
-    doc_id = os.environ.get("GOOGLE_DOC_ID", "").strip()
-    if doc_id:
-        values.add(doc_id)
+    import extras
+    for name in extras.get("EXPORT_SCRUB_ENV", ()):
+        if os.environ.get(name, "").strip():
+            values.add(os.environ[name].strip())
     return {v for v in values if len(v) >= 3}
 
 

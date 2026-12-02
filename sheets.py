@@ -1,11 +1,11 @@
 # sheets.py — writes jobs to Google Sheet index
 
 import os
-import json
 import time
 from datetime import datetime
 import gspread
-from google.oauth2.service_account import Credentials
+import extras
+import google_auth
 import profile_loader
 from config import (SHEET_NAME, SHEET_COLUMNS, STATUS_NEW, DISQUALIFIED_SHEET_NAME, SOURCE_DISPLAY_NAMES,
                     source_display, source_key)
@@ -18,13 +18,14 @@ SCOPES = [
 ]
 
 SHEET_ID = os.environ["GOOGLE_SHEET_ID"]
-SERVICE_ACCOUNT_JSON = os.environ["GOOGLE_SERVICE_ACCOUNT_JSON"]
 
 
 def _get_spreadsheet():
-    creds_dict = json.loads(SERVICE_ACCOUNT_JSON)
-    creds = Credentials.from_service_account_info(creds_dict, scopes=SCOPES)
-    gc = gspread.authorize(creds)
+    """PUB-23: credentials from google_auth (the sign-in token, else the
+    service account with SCOPES, exactly as before). A revoked or expired
+    sign-in raises google_auth.SignInExpired, whose text says to run
+    google-login again; the run fails with it."""
+    gc = gspread.authorize(google_auth.credentials(SCOPES))
     return gc.open_by_key(SHEET_ID)
 
 
@@ -236,7 +237,7 @@ def _first_seen(job):
 
 def main_row_data(job):
     """{header: value} for one main-index row. Shared by append_jobs and the
-    TRK-07 backfill, which fills blank cells of Index Doc rows from it."""
+    TRK-07 backfill, which fills blank cells of rows a reader added from it."""
     url = job.get("apply_link", "").strip()
     return {
         "Job Title": job.get("title", ""),
@@ -581,9 +582,11 @@ def status_date():
     return profile_loader.local_today().isoformat()
 
 
-def append_applied_row(company, title, applied_date=""):
-    """Append a minimal Applied row (seeded from the index doc).
-    Returns the new row number, or 0 on failure."""
+def append_applied_row(company, title, applied_date="", source=None):
+    """Append a minimal Applied row for a reader that found an application
+    with no row. `source` is its source key (default: the maintainer's, via
+    extras.py). Returns the new row number, or 0 on failure."""
+    source = source or extras.get("APPLIED_ROW_SOURCE", "")
     try:
         sheet = _get_sheet()
         headers = checked_headers(sheet, SHEET_NAME)
@@ -594,7 +597,7 @@ def append_applied_row(company, title, applied_date=""):
             "Status": "Applied",
             "Status Date": status_date(),
             "Applied Date": applied_date,
-            "Source": SOURCE_DISPLAY_NAMES["applied_doc"],
+            "Source": source_display(source) if source else "",
             "Date First Seen": datetime.utcnow().strftime("%Y-%m-%d"),
         }
         return _append_at_end(sheet, [_row_values(job_data, headers)], headers)

@@ -252,7 +252,7 @@ def test_every_fetch_module_has_a_display_name():
 @pytest.mark.parametrize("name, key, display", [
     ("Built In", "builtin", "Built In"), ("BuiltIn", "builtin", "Built In"),
     ("builtin", "builtin", "Built In"), ("Startup", "startups", "Startup"),
-    ("LinkedIn", "linkedin_email", "LinkedIn"), ("Index Doc", "applied_doc", "Index Doc"),
+    ("LinkedIn", "linkedin_email", "LinkedIn"),
     ("", "", ""), ("(blank)", "(blank)", "(blank)"),
 ])
 def test_source_key_and_display(name, key, display):
@@ -293,12 +293,6 @@ def test_shard_state_written_before_pub04_reads_as_keys(tmp_path, monkeypatch):
     loaded = state.load_shard_state(6)
     assert loaded["daily_sources"] == {"builtin": "2026-10-24T08:55:07",
                                        "linkedin_email": "2026-10-24T08:55:07"}
-
-
-def test_index_doc_rows_are_matched_by_key():
-    row = {"Source": "Index Doc", "Company": "", "Job Title": ""}
-    assert weekly_summary.INDEX_DOC_SOURCE == "applied_doc"
-    assert config.source_key(row["Source"]) == weekly_summary.INDEX_DOC_SOURCE
 
 
 # --- Pinned boards ---------------------------------------------------------------

@@ -19,7 +19,8 @@
 #   environment variables  secrets and per-user resource IDs: ANTHROPIC_API_KEY,
 #                          GMAIL_ADDRESS, GMAIL_APP_PASSWORD, ADZUNA_APP_ID,
 #                          ADZUNA_API_KEY, RAPIDAPI_KEY, USAJOBS_API_KEY,
-#                          GOOGLE_SERVICE_ACCOUNT_JSON, GOOGLE_SHEET_ID, GOOGLE_DOC_ID
+#                          GOOGLE_OAUTH_REFRESH_TOKEN (or GOOGLE_SERVICE_ACCOUNT_JSON),
+#                          GOOGLE_SHEET_ID
 #   code                   mechanism: how distance is measured, how duplicates
 #                          are found, how the scoring prompt is assembled
 #
@@ -535,12 +536,6 @@ sources:
     # about applications -- confirmations, rejections, interview invites --
     # from companies that have a row in the Sheet, sends each such email's
     # text to Claude to classify it, and updates that row's Status.
-    enabled: false
-  applied_doc:
-    # Reads the Google Doc in GOOGLE_DOC_ID (your own list of jobs applied to,
-    # one heading per job) and marks those jobs Applied in the Sheet, adding a
-    # row for any it cannot find. Needs GOOGLE_DOC_ID and the Doc shared with
-    # the service account.
     enabled: false
   # Optional: careers-page reading (the bespoke source). At most this many
   # model extractions in one fetch run (changed pages only); pages past it wait

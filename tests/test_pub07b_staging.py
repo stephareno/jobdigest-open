@@ -109,7 +109,8 @@ def test_doctor_sheet_check_needs_no_profile():
     """The Sheet check names its tabs from sheet_layout, never config (which loads a profile)."""
     import inspect
     import doctor
-    src = inspect.getsource(doctor.check_google)
+    src = "".join(inspect.getsource(f) for f in (doctor.check_google, doctor._check_sheet_by_sign_in,
+                                                  doctor._check_sheet_by_service_account, doctor._sheet_summary))
     assert "import config" not in src and "sheet_layout.SHEET_NAME" in src
 
 

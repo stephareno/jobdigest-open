@@ -94,6 +94,8 @@ def test_slot_needs_only_the_sparse_files(tmp_path):
         # The slot job's checkout holds a real profile; a fresh clone has only the example's.
         src = ROOT / ("profile.example.yaml" if entry == "profile.yaml" else entry)
         dst = tmp_path / entry
+        if not src.exists():          # maintainer/ is listed but absent from the public template
+            continue
         if src.is_dir():
             subprocess.run(["cp", "-R", str(src), str(dst.parent)], check=True)
         else:
@@ -116,9 +118,9 @@ def _clear_secrets(monkeypatch):
 def test_doctor_phase2_with_no_env_names_each_variable(monkeypatch):
     _clear_secrets(monkeypatch)
     results = {r["check"]: r for r in doctor.phase2()}
-    assert set(results) == {"GMAIL imap", "GMAIL smtp", "GOOGLE sheet", "GOOGLE doc", "ANTHROPIC",
-                            "ADZUNA", "RAPIDAPI", "USAJOBS"}
-    assert all(r["status"] == doctor.FAIL for r in results.values())
+    base = {"GMAIL imap", "GMAIL smtp", "GOOGLE sheet", "ANTHROPIC", "ADZUNA", "RAPIDAPI", "USAJOBS"}
+    assert set(results) - base == set(_extra_checks())
+    assert all(results[name]["status"] == doctor.FAIL for name in base)
     assert results["GMAIL imap"]["reason"].startswith("GMAIL_ADDRESS, GMAIL_APP_PASSWORD missing: set them")
     assert "ANTHROPIC_API_KEY missing" in results["ANTHROPIC"]["reason"]
 
@@ -183,10 +185,18 @@ def test_doctor_phase_json(monkeypatch, capsys):
     assert data[-1]["summary"].startswith("DOCTOR phase 3: ")
 
 
+def _extra_checks():
+    """Phase-2 checks of the maintainer's own features (extras.py); none in the
+    public template. Each is off in the test profile, so it SKIPs."""
+    import extras
+    return [f(profile_loader.active())["check"] for f in extras.get("DOCTOR_PHASE2_AFTER_SHEET", ())]
+
+
 def test_doctor_exits_1_on_a_fail(monkeypatch, capsys):
     _clear_secrets(monkeypatch)
+    skip = len(_extra_checks())
     assert doctor.main(["--phase", "2"]) == 1
-    assert capsys.readouterr().out.strip().splitlines()[-1] == "DOCTOR phase 2: 0 pass, 8 fail, 0 skip, 0 warn"
+    assert capsys.readouterr().out.strip().splitlines()[-1] == f"DOCTOR phase 2: 0 pass, 7 fail, {skip} skip, 0 warn"
 
 
 def test_required_python_reads_requirements():
@@ -213,7 +223,11 @@ def test_the_example_validates_and_has_the_same_keys():
     committed = profile_loader.read(str(ROOT / "profile.yaml")) if (ROOT / "profile.yaml").exists() \
         else profile_loader.read()      # the test profile, in an export
     assert profile_loader.validate(example) == []
-    assert _key_paths(profile_loader.SCHEMA, example) == _key_paths(profile_loader.SCHEMA, committed), \
+    import extras                   # the maintainer's own optional sections are in profile.yaml only
+    private = tuple(extras.get("PROFILE_OPTIONAL_SECTIONS", ()))
+    committed_paths = {p for p in _key_paths(profile_loader.SCHEMA, committed)
+                       if not any(p == s or p.startswith(s + ".") for s in private)}
+    assert _key_paths(profile_loader.SCHEMA, example) == committed_paths, \
         "profile.example.yaml and profile.yaml have drifted: add or remove the key in both"
 
 

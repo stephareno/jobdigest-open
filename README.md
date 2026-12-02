@@ -36,7 +36,7 @@ Every phase ends with a checkpoint, most of them `python main.py doctor`, which 
 ## What you need
 
 - A GitHub account (free). The agent runs as GitHub Actions in a private repository you own.
-- A Gmail account to send from, and a Google account for the Sheet.
+- A Gmail account to send from, and a Google account for the Sheet. You sign in to Google once and the agent creates the Sheet; a service account is the alternative.
 - An API key for the scoring model. Today that is an Anthropic key (Claude); see the note under Cost. A few dollars a month at typical volume.
 - Python 3.11 or later on your computer for setup.
 - Optional, strongly recommended: a curated list of companies in your field. The agent reads company career boards directly, which is its best source, but it can only read boards it knows about. A starter list ships with the repository; the setup guide covers where to find more.
@@ -79,9 +79,8 @@ The repository ships one starter list: about 4,700 US public companies from SEC 
 Everything runs in your own GitHub repository and on your own computer; there is no server, analytics or telemetry of this project's. What leaves it:
 
 - **To the model provider (Anthropic):** your profile's scoring text and each posting's text, once per posting scored. Also: text from the website of each company on a digest card (to rewrite its blurb), careers-page text when the bespoke crawler sees a page change, once a week the notes you wrote on rows you marked Declined, and, if you use `setup --from-document`, the resume or job description you give it.
-- **Your own accounts:** the Google Sheet is yours, written through a service account you create. Gmail is yours: the digest is sent from it to you, and the LinkedIn reader opens one label you name, read-only, for alert emails from at least the last 7 days, and, if page fetching is on, LinkedIn receives requests for each job page from the runner's address.
+- **Your own accounts:** the Google Sheet is yours. By default you sign in to Google once and the agent creates the Sheet; Google's permission lets it reach only files it creates, nothing else in your Drive, and the sign-in token stays in your `.env` and your own GitHub secret ([privacy policy](https://stephareno.github.io/jobdigest-open/privacy.html)). A service account is the alternative if you would rather not sign in to an app, or you want the agent to use a Sheet you already have. Gmail is yours: the digest is sent from it to you, and the LinkedIn reader opens one label you name, read-only, for alert emails from at least the last 7 days, and, if page fetching is on, LinkedIn receives requests for each job page from the runner's address.
 - **Status tracking, off by default:** once a day it opens your inbox read-only and reads each message from the last 14 days, skipping mail sent from your own address. Only a message whose subject or body names a company that has a row on the main tab of your Sheet goes to the model: its sender, date, subject and body (up to 20,000 characters, links cut to their host), with up to 30 matching rows (company, title, status). No other message is sent. The model's replies are cached in `status_email_cache.json` in your repository.
-- **Index Doc, off by default:** each entry of your applications Doc goes to the model to read the company, title and date.
 - **Job sources:** the searches you configure (titles, places) go to the sources you turn on: Adzuna, JSearch, Built In and USAJOBS, which requires your Gmail address as its User-Agent. Company career boards are read directly.
 
 Nothing is sent anywhere else.
@@ -89,7 +88,7 @@ Nothing is sent anywhere else.
 ## Repository map
 
 ```
-main.py             commands: fetch, digest, doctor, setup, calibrate, resolve, cron, sheet-init
+main.py             commands: fetch, digest, doctor, setup, calibrate, resolve, cron, google-login, sheet-init
 profile.yaml        your profile (you create it; profile.example.yaml is the commented template)
 prompts/            the scoring and summary prompts, rendered from the profile
 sources/            one module per source
