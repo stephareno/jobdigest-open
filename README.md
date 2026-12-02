@@ -29,9 +29,9 @@ This project is designed to be set up with an AI assistant. You do not need codi
 
 1. On this repository's GitHub page, click the green **Use this template** button (next to **Code**), choose **Create a new repository**, and make it private. Not Fork: a template copy has a clean history and no link back here, and GitHub Actions will run in your repository with your secrets. The agent refuses to run in a public repository or a fork, because every run commits your profile and job history to it. Your copy's scheduled workflows start out active; [the setup guide](docs/SETUP_GUIDE.md)'s first phase turns them off until your keys are in place.
 2. Open your new repository in a coding agent such as Claude Code or Codex, or start a chat with Claude or ChatGPT and attach three files from it: `README.md`, [`docs/PRD.md`](docs/PRD.md) and [`docs/SETUP_GUIDE.md`](docs/SETUP_GUIDE.md).
-3. Say "help me set this up". The assistant walks you through five phases: GitHub setup, accounts and keys, an interview about the roles you want that becomes your `profile.yaml`, calibration on real postings, and a dry run. Plan on 60 to 90 minutes if you have none of the accounts, 20 if you have most.
+3. Say "help me set this up". The assistant walks you through seven phases: GitHub setup, accounts and keys, sources, filters, and ranking (the last three are an interview about where to look and the roles you want, which becomes your `profile.yaml`), calibration on real postings, and a dry run before delivery starts. Plan on one to two hours starting from zero.
 
-Every phase ends with `python main.py doctor`, which checks what has been set up so far, so you can stop and come back later. The guide also covers doing it by hand from the terminal if you prefer. To install by hand, `pip install -r requirements.txt` in a virtual environment; `requirements.lock` holds the same pins with hashes, and it is what the workflows and CI install.
+Every phase ends with a checkpoint, most of them `python main.py doctor`, which checks what has been set up so far, so you can stop and come back later. The guide also covers doing it by hand from the terminal if you prefer. To install by hand, `pip install -r requirements.txt` in a virtual environment; `requirements.lock` holds the same pins with hashes, and it is what the workflows and CI install.
 
 ## What you need
 
@@ -70,7 +70,7 @@ The repository ships one starter list: about 4,700 US public companies from SEC 
 ## Limits
 
 - Built and tested for the United States. The location model uses an offline US places file; another country needs that file rebuilt from GeoNames (`tools/build_us_places.py` is the starting point) and has not been tried.
-- Delivery time depends on GitHub's scheduler: scheduled runs are often hours late, and sometimes a slot is skipped; the optional external trigger (setup guide, phase 5) makes it on time. Without it, the schedule fires hours early so most digests still arrive by the set time, not all.
+- Delivery time depends on GitHub's scheduler: scheduled runs are often hours late, and sometimes a slot is skipped; the optional external trigger (setup guide, phase 7) makes it on time. Without it, the schedule fires hours early so most digests still arrive by the set time, not all.
 - No source that requires a login. LinkedIn is covered through its alert emails.
 
 ## Privacy and data

@@ -35,7 +35,7 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 
 PASS, FAIL, SKIP, WARN = "PASS", "FAIL", "SKIP", "WARN"
 STATUSES = (PASS, FAIL, SKIP, WARN)
-NO_PROFILE_NOTE = "no profile yet; optional sources show FAIL until phase 3 marks them disabled"
+NO_PROFILE_NOTE = "no profile yet; optional sources show FAIL until the setup interview marks them disabled"
 
 # Every secret the code reads (envfile.SECRETS, PUB-10). Their values are
 # scrubbed out of any error text before it is printed (a requests error can
@@ -242,7 +242,7 @@ def check_gmail_imap(profile):
     try:
         if profile is None:
             return result(2, "GMAIL imap", PASS, "IMAP login OK (no profile yet: the LinkedIn label is checked "
-                                                 "once phase 3 names it).")
+                                                 "once the profile names it).")
         if not _enabled(profile, "linkedin_email"):
             return result(2, "GMAIL imap", PASS, "IMAP login OK (linkedin_email is disabled, so no label to check).")
         label = profile["sources"]["linkedin_label"]

@@ -436,7 +436,7 @@ def test_no_profile_note_and_optional_sources_fail(monkeypatch, capsys, tmp_path
     assert doctor.main(["--phase", "2"]) == 1
     out = capsys.readouterr().out.strip().splitlines()
     assert out[0] == f"[phase 2] NOTE  {doctor.NO_PROFILE_NOTE}"
-    assert doctor.NO_PROFILE_NOTE == "no profile yet; optional sources show FAIL until phase 3 marks them disabled"
+    assert doctor.NO_PROFILE_NOTE == "no profile yet; optional sources show FAIL until the setup interview marks them disabled"
     assert any(" FAIL  ADZUNA " in l for l in out) and any(" FAIL  GOOGLE doc " in l for l in out)
     doctor.main(["--phase", "2", "--json"])
     assert json.loads(capsys.readouterr().out)[0] == {"note": doctor.NO_PROFILE_NOTE}
