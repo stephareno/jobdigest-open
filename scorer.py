@@ -2,6 +2,7 @@
 
 import re
 import time
+import extras
 import llm
 from llm import ApiAccessError, is_transient
 from config import FUNCTION_FIT_VALUES, function_fit_value
@@ -65,6 +66,15 @@ def score_jobs(jobs, declined_feedback=None):
             job["is_cool_company_wrong_role"] = False
             scored.append(job)
             continue
+        ruled = title_disqualify(job)
+        if ruled:
+            # Hidden by a title rule before any call: score 0, Disqualified, never emailed.
+            job["score"] = 0
+            job["rationale"] = f"Auto-disqualified: {ruled}"
+            job["dealbreaker"] = ruled
+            job["is_cool_company_wrong_role"] = False
+            scored.append(job)
+            continue
         result = _score_single(job, feedback_block)
         job.update(result)
         # work_model above is often more accurate than what the ATS parser gave
@@ -99,7 +109,7 @@ def cap_calls(jobs, cap, dream_names=()):
     ordered = sorted(jobs, key=lambda j: not dream(j))
     keep, held, calls = [], [], 0
     for job in ordered:
-        if _is_hard_disqualify(job):
+        if not needs_call(job):
             keep.append(job)
         elif cap is None or calls < cap:
             keep.append(job)
@@ -109,16 +119,72 @@ def cap_calls(jobs, cap, dream_names=()):
     return keep, held
 
 
+def title_disqualify(job):
+    """The reason a profile title rule hides this posting before scoring, or
+    None. The public template has no title rule; the maintainer's lives in
+    maintainer/ (extras.get)."""
+    rule = extras.get("title_disqualify", None)
+    return rule(job, PROFILE) if rule else None
+
+
+def needs_call(job):
+    """False for a posting settled before any call: the hard-block name
+    pre-filter or a title rule."""
+    return not (_is_hard_disqualify(job) or title_disqualify(job))
+
+
+# At most this many Declined notes in the scoring prompt; a repeated pattern is one.
+FEEDBACK_NOTES_MAX = 20
+_BRACKETS = re.compile(r"\([^()]*\)?|\[[^\[\]]*\]?")
+
+
+def role_kind(title):
+    """CUT-01: the kind of role a title names, for grouping Declined notes:
+    lower case, bracketed text and anything after a comma, " - " or " | "
+    dropped, "information technology" read as "it", punctuation dropped.
+    "SUPERVISORY IT SPECIALIST (PLCYPLN)" and "Supervisory IT Specialist." are
+    one kind."""
+    text = _BRACKETS.sub(" ", str(title or "").casefold())
+    text = re.split(r",| - | \| ", text)[0]
+    text = re.sub(r"\binformation technology\b", "it", text)
+    return " ".join(re.sub(r"[^\w/&+]+", " ", text).split())
+
+
+def _reason_key(note):
+    return " ".join(re.sub(r"[^\w]+", " ", str(note or "").casefold()).split())
+
+
+def group_feedback(feedback):
+    """CUT-01: Declined notes that repeat the same reason for the same kind of
+    role, as one entry: [{company, title, notes, count, companies}] in the
+    order each pattern first appears. The Sheet is never touched."""
+    groups = {}
+    for f in feedback:
+        key = (role_kind(f.get("title")), _reason_key(f.get("notes")))
+        if not all(key):
+            key = (id(f), "")        # nothing to group on: the note stands alone
+        group = groups.setdefault(key, {**f, "count": 0, "companies": []})
+        group["count"] += 1
+        company = str(f.get("company") or "").strip()
+        if company and company not in group["companies"]:
+            group["companies"].append(company)
+    return list(groups.values())
+
+
 def _format_feedback(feedback):
     if not feedback:
         return ""
     name = PROFILE["candidate"]["short_name"]
     lines = [f"DECLINED ROLES — {name} passed on these; factor patterns into scoring:"]
-    for f in feedback[:20]:  # cap at 20 to avoid bloating the prompt
-        note = f.get("notes", "")
-        company = f.get("company", "")
-        title = f.get("title", "")
-        lines.append(f"  - {company} / {title}: {note}")
+    # Capped to keep the prompt small; a repeated pattern takes one slot (CUT-01).
+    for g in group_feedback(feedback)[:FEEDBACK_NOTES_MAX]:
+        note = g.get("notes", "")
+        if g["count"] > 1:
+            shown = ", ".join(g["companies"][:3]) + (", ..." if len(g["companies"]) > 3 else "")
+            kind = " ".join(_BRACKETS.sub(" ", str(g.get("title") or "")).split()).rstrip(" .,")
+            lines.append(f"  - {g['count']} roles like {kind} ({shown}): {note}")
+        else:
+            lines.append(f"  - {g.get('company', '')} / {g.get('title', '')}: {note}")
     return "\n".join(lines)
 
 

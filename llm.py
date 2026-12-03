@@ -337,11 +337,21 @@ def cache_usage_line(purpose, usage):
 
 def parse_json(text):
     """The JSON object in a reply. The model sometimes wraps it in a fence or
-    puts a line of prose before it; read from the first "{" to the last "}"."""
+    puts a line of prose before it; read from the first "{" to the last "}".
+    CUT-01: when a valid object is followed by more text that holds a "}" (a
+    note after the JSON, a second object), json reports "Extra data": the
+    first object is read and the rest ignored, with a log line."""
     start, end = text.find("{"), text.rfind("}")
     if start < 0 or end < start:
         raise ValueError(f"no JSON object in reply: {text[:120]!r}")
-    return json.loads(text[start:end + 1])
+    try:
+        return json.loads(text[start:end + 1])
+    except json.JSONDecodeError as e:
+        if not e.msg.startswith("Extra data"):
+            raise
+        obj, stop = json.JSONDecoder().raw_decode(text, start)
+        print(f"[LLM] reply had {len(text) - stop} characters after its JSON object; read the first object only")
+        return obj
 
 
 def complete_json(model, system, messages, max_tokens, attachments=None, purpose=None,

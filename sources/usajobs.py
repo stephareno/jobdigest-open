@@ -230,15 +230,21 @@ def to_job(item):
         "date_posted": posted,
         "posted_precision": precision,
         "close_date": close,  # kept for a later digest change; not rendered yet
+        "pay_plan": pay_plan(d),  # "GS", "ES" (Senior Executive Service)...
         "source": "usajobs",
     }
 
 
+def pay_plan(descriptor):
+    """The posting's pay plan code ("GS", "ES" for SES), or "" when not posted."""
+    plans = [str(g.get("Code") or "").strip() for g in descriptor.get("JobGrade") or []]
+    return plans[0] if plans and plans[0] else ""
+
+
 def _grade(descriptor):
     """Pay plan and top grade, e.g. "GS-15", "ES" for SES; "?" when not posted."""
-    plans = [str(g.get("Code") or "").strip() for g in descriptor.get("JobGrade") or []]
     high = str(_details(descriptor).get("HighGrade") or "").strip()
-    plan = plans[0] if plans and plans[0] else "?"
+    plan = pay_plan(descriptor) or "?"
     return f"{plan}-{high}" if high and high not in ("0", "00") else plan
 
 

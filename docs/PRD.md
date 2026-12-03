@@ -133,6 +133,8 @@ The model is told, in the prompt, to score the role and the company only and nev
 
 **Function fit** (`roles.target_department`, `scoring.function_cap`). The model judges from the description, not the title, whether the role leads the target department (`leads_department`), sits in it without leading (`in_department`), or is outside it (`outside_department`). A role outside the department is capped at `function_cap` (default 4) after every other adjustment, so it is logged but never emailed in the main sections.
 
+**Declined notes.** The notes the candidate writes on rows marked Declined go into every scoring call, up to 20, as patterns to factor in. Declined notes that repeat the same reason for the same kind of role count as one note in the scoring prompt.
+
 **Reliability.** A transient API error (rate limit, server error, timeout) defers the posting to a later run, up to three times, before recording it at score 0. A billing, authentication or permission error aborts the fetch run before any posting is marked seen; postings are never recorded at 0 for those causes. A per-run cap, `scoring.max_calls_per_run`, holds further gate-passing postings unseen for the next run, dream companies first, so a large new company list spreads its cost over days instead of one bill.
 
 ## 8. Modifiers: work model, location, pay

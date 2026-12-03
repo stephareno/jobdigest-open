@@ -716,7 +716,7 @@ def fetch_run(shard="auto", force_daily=False, by_clock=False):
     state.save_deferrals(deferral_counts, deferral_cleared, when=found_at)
     # REV-06: this run's model calls toward today's ceiling. API calls
     # (retries included), and never fewer than the postings sent to scoring.
-    sent_to_scoring = sum(1 for j in new_jobs if not scorer_module._is_hard_disqualify(j))
+    sent_to_scoring = sum(1 for j in new_jobs if scorer_module.needs_call(j))
     scoring_calls = max(scorer_module.USAGE["calls"] - calls_before["calls"], sent_to_scoring) if new_jobs else 0
     day = fetch_budget.record(scoring_calls, fetch_budget.RUN["extractions"], held_by_ceiling)
     print(f"[Budget] {fetch_budget.today()}: {scoring_calls} scoring + {fetch_budget.RUN['extractions']} "

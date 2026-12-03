@@ -276,6 +276,7 @@ SCHEMA = {
 DEFAULTS.update(extras.get("PROFILE_DEFAULTS", {}))
 OPTIONAL_SECTIONS |= set(extras.get("PROFILE_OPTIONAL_SECTIONS", ()))
 SCHEMA["sources"].update(extras.get("profile_sources_schema", lambda field: {})(Field))
+SCHEMA["roles"].update(extras.get("profile_roles_schema", lambda field: {})(Field))
 
 
 # --- Structural checks ---------------------------------------------------------
