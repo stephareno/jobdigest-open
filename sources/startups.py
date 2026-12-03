@@ -40,6 +40,7 @@ from pathlib import Path
 
 import yaml
 
+import workday_runner
 from config import (FETCH_RUNS_PER_DAY, STARTUP_FETCH_BUDGET_SECS, STARTUP_FETCH_WORKERS,
                     STARTUP_RUN_MAX_BOARDS, TWO_DAY_VENDOR_ORDER)
 from sources.ats import BOARD_DELAY, error_kind, fetch_one_board, postings_line
@@ -260,6 +261,13 @@ def fetch_all(budget_secs=None, workers=None, slot=None, runs_per_day=None, max_
             print(f"[Startup] vendors missing from config.TWO_DAY_VENDOR_ORDER (always daily): {', '.join(unlisted)}")
         boards = [b for b in boards if in_slot(b, slot, runs_per_day, set(two_day))]
         print(f"[Startup] slot {slot}/{2 * runs_per_day}: {len(boards)} of {total} boards")
+    # PUB-25: sources.workday.fetch_on computer moves Workday to your computer.
+    elsewhere = workday_runner.skip_here()
+    if elsewhere:
+        moved = sum(1 for b in boards if b["ats"] == "workday")
+        if moved:
+            print(f"[Startup] {moved} Workday boards not fetched here: {elsewhere}")
+        boards = [b for b in boards if b["ats"] != "workday"]
     if not boards:
         return FetchResult()
 
@@ -283,7 +291,9 @@ def fetch_all(budget_secs=None, workers=None, slot=None, runs_per_day=None, max_
                 batch = fetch_one_board(board["company"], board["ats"], board["slug"],
                                         board["board_url"], source="startups")
                 error = getattr(batch, "error", None)
-                if error is not None:
+                if getattr(batch, "skipped", False):
+                    done.put(("refused", board, None))   # Workday refusing this machine
+                elif error is not None:
                     done.put(("error", board, error))
                 else:
                     done.put(("ok", board, batch))
@@ -328,6 +338,8 @@ def fetch_all(budget_secs=None, workers=None, slot=None, runs_per_day=None, max_
             failures[(board["ats"], kind)] += 1
             print(f"[Startup] FAILED {board['company']} ({board['ats']}/{board['slug']}) "
                   f"[{kind}]: {payload}")
+        elif status == "refused":
+            vendor["refused"] += 1
         else:
             vendor["skipped"] += 1
 
@@ -339,9 +351,12 @@ def fetch_all(budget_secs=None, workers=None, slot=None, runs_per_day=None, max_
         except queue.Empty:
             break
     for vendor in stats.values():
-        vendor["abandoned"] = vendor["boards"] - vendor["ok"] - vendor["errored"] - vendor["skipped"]
+        vendor["abandoned"] = (vendor["boards"] - vendor["ok"] - vendor["errored"] - vendor["skipped"]
+                               - vendor["refused"])
 
     _report(stats, failures, len(boards), time.monotonic() - start, budget_secs, len(threads))
+    # CUT-01: boards skipped because Workday refused this machine do not hold
+    # the slot back: re-taking it next run would not change Workday's answer.
     unfinished = sum(v["skipped"] + v["abandoned"] for v in stats.values())
     return FetchResult(jobs, complete=unfinished == 0, boards=len(boards))
 
@@ -353,8 +368,9 @@ def _report(stats, failures, total, elapsed, budget_secs, n_workers):
     attempted = tot["ok"] + tot["errored"]
     parked = Counter(a for a, _ in read_parked())
     budget_note = ("BUDGET EXHAUSTED" if tot["skipped"] or tot["abandoned"] else "within budget")
+    refused = f" (+{tot['refused']} Workday, refusing this runner)" if tot["refused"] else ""
     print(f"[Startup] boards: {total} total, {attempted} attempted, {tot['ok']} succeeded, "
-          f"{tot['errored']} failed, {tot['skipped']} skipped, {tot['abandoned']} abandoned in flight "
+          f"{tot['errored']} failed, {tot['skipped']} skipped{refused}, {tot['abandoned']} abandoned in flight "
           f"— {elapsed:.0f}s of {budget_secs}s budget, {n_workers} workers ({budget_note})")
     rate = 100 * tot["ok"] / attempted if attempted else 0.0
     print(f"[Startup] board success rate: {rate:.1f}% ({tot['ok']}/{attempted} attempted)")
@@ -363,7 +379,7 @@ def _report(stats, failures, total, elapsed, budget_secs, n_workers):
     for ats in sorted(stats, key=lambda a: -stats[a]["boards"]):
         v = stats[ats]
         print(f"[Startup] per vendor:   {ats:<16}{v['boards']:>7}{v['ok']:>6}{v['errored']:>7}"
-              f"{v['skipped'] + v['abandoned']:>8}{parked.get(ats, 0):>7}{v['jobs']:>6}")
+              f"{v['skipped'] + v['abandoned'] + v['refused']:>8}{parked.get(ats, 0):>7}{v['jobs']:>6}")
     if failures:
         print("[Startup] failure inventory (vendor / status: boards, share of all boards):")
         for (ats, kind), n in sorted(failures.items(), key=lambda kv: -kv[1]):

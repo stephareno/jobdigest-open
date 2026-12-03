@@ -25,6 +25,7 @@
 # per-run cap) and Bespoke leaves its remaining pages for the next pass.
 
 import json
+from datetime import datetime, timedelta, timezone
 import os
 
 import profile_loader
@@ -33,6 +34,14 @@ from state import write_json_atomic
 BUDGET_FILE = "fetch_budget.json"
 KEEP_DAYS = 14
 LINKEDIN_RUNS_KEPT = 30
+# PUB-25: Workday's answer to the fetch runs (fetch_on github). The digest and
+# doctor flag it once every run for REFUSED_HOURS (and at least
+# REFUSED_MIN_RUNS runs) was refused.
+WORKDAY_RUNS_KEPT = 60
+WORKDAY_REFUSED_HOURS = 48
+WORKDAY_REFUSED_MIN_RUNS = 3
+WORKDAY_TYPICAL_RUNS = 6
+FETCH_RUNS_PER_DAY = 3          # fetch.yml's three runs a day (trigger.FETCH_RUNS)
 
 # This run's Bespoke extraction calls, added by sources/bespoke.py before
 # scoring starts; main.fetch_run records them with the scoring calls.
@@ -54,10 +63,11 @@ def ceiling():
 def load(path=None):
     path = path or BUDGET_FILE
     if not os.path.exists(path):
-        return {"days": {}, "linkedin_runs": []}
+        return {"days": {}, "linkedin_runs": [], "workday_runs": []}
     with open(path) as fh:
         data = json.load(fh)
-    return {"days": dict(data.get("days") or {}), "linkedin_runs": list(data.get("linkedin_runs") or [])}
+    return {"days": dict(data.get("days") or {}), "linkedin_runs": list(data.get("linkedin_runs") or []),
+            "workday_runs": list(data.get("workday_runs") or [])}
 
 
 def _day(data, day):
@@ -141,3 +151,83 @@ def _tried(run):
 def linkedin_unavailable_since(day, path=None):
     """LinkedIn jobs recorded as unavailable on or after `day` (ISO date)."""
     return sum(r.get("unavailable", 0) for r in load(path)["linkedin_runs"] if r.get("day", "") >= day)
+
+
+# --- Workday (PUB-25) --------------------------------------------------------------
+#
+#   "workday_runs": [{"at": ISO UTC, "mode": "github", "refused": bool,
+#                     "skipped": int, "passed_gate": int}      # fetched here
+#                  | {"at": ISO UTC, "mode": "computer", "batches": int,
+#                     "newest": ISO UTC or null}]              # read from the inbox
+
+def _append_workday(entry, now, path):
+    path = path or BUDGET_FILE
+    data = load(path)
+    at = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).replace(microsecond=0)
+    data["workday_runs"].append({"at": at.isoformat(), **entry})
+    data["workday_runs"] = data["workday_runs"][-WORKDAY_RUNS_KEPT:]
+    write_json_atomic(path, data, indent=2)
+
+
+def record_workday(refused, skipped, passed_gate, now=None, path=None):
+    """fetch_on github: one fetch run's Workday outcome. refused: workday_guard
+    tripped; skipped: boards skipped for it; passed_gate: new Workday postings
+    the run kept past the title gate. Only runs that asked Workday are recorded."""
+    _append_workday({"mode": "github", "refused": bool(refused), "skipped": int(skipped),
+                     "passed_gate": int(passed_gate)}, now, path)
+
+
+def record_workday_inbox(batches, newest, now=None, path=None):
+    """fetch_on computer: one fetch run's read of state/workday_inbox/ (files
+    found, and when the newest was collected: a UTC datetime or None)."""
+    _append_workday({"mode": "computer", "batches": int(batches),
+                     "newest": newest.replace(tzinfo=timezone.utc).isoformat() if newest else None}, now, path)
+
+
+def _at(text):
+    t = datetime.fromisoformat(text)
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+
+def workday_refused(now=None, path=None):
+    """fetch_on github. None, or {since, runs, boards, per_week} once every
+    run for WORKDAY_REFUSED_HOURS (and at least WORKDAY_REFUSED_MIN_RUNS of
+    them) was refused. since: the streak's first refused run (UTC);
+    boards: Workday boards the latest run could not check; per_week: new
+    Workday postings a week that passed the title gate when Workday last
+    answered (the mean of the last WORKDAY_TYPICAL_RUNS such runs times
+    FETCH_RUNS_PER_DAY * 7), or None if it never has."""
+    now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    runs = [r for r in load(path)["workday_runs"] if r.get("mode", "github") == "github"]
+    streak = []
+    for r in reversed(runs):
+        if not r.get("refused"):
+            break
+        streak.append(r)
+    if len(streak) < WORKDAY_REFUSED_MIN_RUNS:
+        return None
+    since = _at(streak[-1]["at"])
+    if now - since < timedelta(hours=WORKDAY_REFUSED_HOURS):
+        return None
+    answered = [r for r in runs if not r.get("refused")][-WORKDAY_TYPICAL_RUNS:]
+    import workday_guard
+    per_run = sum(r.get("passed_gate", 0) for r in answered) / len(answered) if answered else None
+    return {"since": since, "runs": len(streak),
+            "boards": int(streak[0].get("skipped", 0)) + workday_guard.PROBE_TENANTS,
+            "per_week": round(per_run * FETCH_RUNS_PER_DAY * 7) if per_run is not None else None}
+
+
+def workday_inbox_stale(now=None, path=None):
+    """fetch_on computer. None, or {since, never} once no batch from the
+    computer has been collected for WORKDAY_REFUSED_HOURS. since: when the
+    newest batch was collected, or (never=True) the first fetch run that
+    looked for one."""
+    now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    runs = [r for r in load(path)["workday_runs"] if r.get("mode") == "computer"]
+    if not runs:
+        return None
+    newest = [_at(r["newest"]) for r in runs if r.get("newest")]
+    since, never = (max(newest), False) if newest else (_at(runs[0]["at"]), True)
+    if now - since < timedelta(hours=WORKDAY_REFUSED_HOURS):
+        return None
+    return {"since": since, "never": never}

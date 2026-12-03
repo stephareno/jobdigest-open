@@ -46,7 +46,7 @@ Every phase ends with a checkpoint, most of them `python main.py doctor`, which 
 
 | Source | Needs | Notes |
 |---|---|---|
-| Company career boards on Greenhouse, Lever, Ashby, SmartRecruiters, Workable, Rippling, Recruitee, BambooHR, Breezy, Teamtailor, Personio, Oracle HCM, ADP, UKG Ready, Gem, Comeet, Manatal, JobScore and Workday | a list of companies | The best source: fresh, complete, direct apply links |
+| Company career boards on Greenhouse, Lever, Ashby, SmartRecruiters, Workable, Rippling, Recruitee, BambooHR, Breezy, Teamtailor, Personio, Oracle HCM, ADP, UKG Ready, Gem, Comeet, Manatal, JobScore and Workday | a list of companies | The best source: fresh, complete, direct apply links. Workday is the exception: it sometimes refuses GitHub's servers for days at a time, and the digest says so after two days (see Limits) |
 | Plain career pages with no board | a list of companies | A slower crawler reads each page and has the model extract new postings when it changes. The first read of each page is a model call, so keep this to companies you care about |
 | LinkedIn job alerts | a Gmail label | Reads the job-alert emails LinkedIn sends you from one Gmail label. Opening each job's public page to read the description is a separate switch, off by default: LinkedIn's user agreement prohibits automated access to its site and it blocks many such requests, so turn it on only if you accept that; off, jobs are scored from the alert alone and marked 'title only'. |
 | Adzuna, JSearch | free keys | Wide but noisier; apply links go through an intermediary |
@@ -73,6 +73,7 @@ The repository ships one starter list: about 4,700 US public companies from SEC 
 - Built and tested for the United States. The location model uses an offline US places file; another country needs that file rebuilt from GeoNames (`tools/build_us_places.py` is the starting point) and has not been tried.
 - Delivery time: by default the runs are started by GitHub's own scheduler, which needs no setup but has been starting them hours late, and sometimes skips one; the schedule fires hours early so most digests still arrive by the set time, not all. The recommended fix is `python main.py trigger-setup` (setup guide, phase 7, about 10 minutes, free): cron-job.org starts each run on time and GitHub's late runs are skipped.
 - No source that requires a login. LinkedIn is covered through its alert emails.
+- Workday is unreliable from GitHub's servers: it sometimes refuses them for days at a time (it did from 16 November 2026). The agent keeps asking, and after two days of refusals the digest and `python main.py doctor` say so in one line, with the number of Workday boards not being checked and roughly how many postings a week that means. The optional fix runs the Workday step on your own computer, Mac only for now (setup guide, "Workday from your computer"); the repository must be private, and the Mac must be on and awake for it to run.
 
 ## Privacy and data
 

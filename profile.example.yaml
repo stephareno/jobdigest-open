@@ -583,6 +583,13 @@ sources:
   # alone (title, company, location) and tagged 'title only' in the digest.
   linkedin_email:
     fetch_pages: false
+  # Workday job boards. github: fetched in the GitHub fetch runs like every
+  # other board. Workday sometimes refuses GitHub's servers for days at a
+  # time; when it has for two days the digest says so and points to the
+  # other way. computer: fetched from your own computer instead (a GitHub
+  # self-hosted runner; SETUP_GUIDE.md, "Workday from your computer").
+  workday:
+    fetch_on: github
   adzuna:
     # One API call per query per location per run, so length is a cost.
     queries:

@@ -102,11 +102,33 @@ def _words(text):
     return [w for w in text.replace("'", "").split() if w]
 
 
-def company_key(company):
-    """Normalised company name: lowercase words, legal form dropped."""
+# CUT-01: a leading country name sources add or leave off ("U.S. Small
+# Business Administration" on LinkedIn, "Small Business Administration" on
+# USAJOBS). Dropped only when at least two words remain, so a name that is
+# the country plus one word keeps it: "US Foods" is not "Foods", "U.S. Bank"
+# is not "Bank". "United Airlines" has no such prefix.
+_COUNTRY_PREFIXES = (("united", "states"), ("u", "s"), ("us",))
+MIN_WORDS_AFTER_COUNTRY_PREFIX = 2
+
+
+def _legacy_company_words(company):
+    """company_key's words before CUT-01: lowercase, legal form and a leading
+    "the" dropped."""
     words = [w for w in _words(company) if w not in _COMPANY_SUFFIXES]
     if words and words[0] == "the":
         words = words[1:]
+    return words
+
+
+def company_key(company):
+    """Normalised company name: lowercase words, legal form dropped, and a
+    leading "U.S." / "US" / "United States" dropped when two or more words
+    follow it (CUT-01)."""
+    words = _legacy_company_words(company)
+    for prefix in _COUNTRY_PREFIXES:
+        rest = words[len(prefix):]
+        if tuple(words[:len(prefix)]) == prefix and len(rest) >= MIN_WORDS_AFTER_COUNTRY_PREFIX:
+            return " ".join(rest)
     return " ".join(words)
 
 
@@ -186,7 +208,8 @@ def _metro_of(point):
     if not near:
         return None
     _, name, state = min(near)
-    return f"{company_key(name)}|{state}"
+    # The location part of the key: never the CUT-01 country-prefix rule.
+    return f"{' '.join(_legacy_company_words(name))}|{state}"
 
 
 def location_key(loc, level=None):
@@ -242,6 +265,19 @@ def content_key(job, level=None):
     if not company or not title:
         return None
     return (company, title, location_key(job.get("location"), level=level))
+
+
+def legacy_content_key(job, level=None):
+    """The content key as built before CUT-01 (no country-prefix rule), or
+    None when it is the same as content_key(job).
+
+    seen_jobs.json holds keys hashed from this older form; a fetch run checks
+    both, so a posting seen under the old key does not come back as new."""
+    key = content_key(job, level=level)
+    if not key:
+        return None
+    legacy = " ".join(_legacy_company_words(job.get("posted_company") or poster_name(job.get("company"))))
+    return None if legacy == key[0] else (legacy,) + key[1:]
 
 
 # --- Employer and poster (FIL-13) --------------------------------------------
@@ -523,22 +559,31 @@ def load_content_index(state=None):
     return {k: _entry_boards(v) for k, v in state.items() if k.startswith(CONTENT_PREFIX)}
 
 
-def mark_content_seen_batch(entries, when=None):
+def mark_content_seen_batch(entries, when=None, legacy=None):
     """Record content keys as seen. entries: [(content key, [urls])].
 
     Every url the posting was known by contributes a board ident — both the
     aggregator link it arrived as and the direct link it resolved to — so a
     later copy on either host is matched against the right posting id.
+
+    legacy: {content key: legacy content key} for keys a repeat matched only
+    in their pre-CUT-01 form; the new key starts with the old key's board
+    idents, so the same-board guard keeps them. The old key is left to age out.
     """
     if not entries:
         return 0
     state = _load()
     stamp = (when or datetime.utcnow()).isoformat()
+    legacy = legacy or {}
     for key, urls in entries:
         if not key:
             continue
         storage = content_hash(key)
         boards = [f"{host}|{posting}" for host, posting in _entry_boards(state.get(storage))]
+        if key in legacy:
+            for host, posting in _entry_boards(state.get(content_hash(legacy[key]))):
+                if f"{host}|{posting}" not in boards:
+                    boards.append(f"{host}|{posting}")
         for url in urls:
             ident = board_id(url)
             if ident:
@@ -661,6 +706,7 @@ def _load_skip_state():
         "reported_fetch_runs": data.get("reported_fetch_runs", []),
         "reported_sheet_alerts": data.get("reported_sheet_alerts", []),
         "reported_ceiling_days": data.get("reported_ceiling_days", []),
+        "reported_workday_notices": data.get("reported_workday_notices", []),
         "linkedin_unavailable_rows": dict(data.get("linkedin_unavailable_rows") or {}),
     }
 
@@ -793,6 +839,31 @@ def mark_ceiling_days_reported(days):
     skip_state = _load_skip_state()
     kept = list(dict.fromkeys(skip_state["reported_ceiling_days"] + list(days)))
     skip_state["reported_ceiling_days"] = sorted(kept)[-30:]
+    _save_skip_state(skip_state)
+
+
+# --- PUB-25: the digest's Workday-refused notice, at most once a week -------------
+
+WORKDAY_NOTICE_EVERY_DAYS = 7
+
+
+def workday_notice_key(since, now=None):
+    """One key per refusal streak (its first refused run) and per week of it."""
+    from datetime import timezone
+    now = now or datetime.now(timezone.utc)
+    week = max(0, (now - since).days) // WORKDAY_NOTICE_EVERY_DAYS
+    return f"{since:%Y-%m-%dT%H:%M}:w{week}"
+
+
+def workday_notice_due(key):
+    return key not in _load_skip_state()["reported_workday_notices"]
+
+
+def mark_workday_notice_reported(key):
+    """After a sent email carried the notice; keep the last 20 keys."""
+    skip_state = _load_skip_state()
+    kept = list(dict.fromkeys(skip_state["reported_workday_notices"] + [key]))
+    skip_state["reported_workday_notices"] = kept[-20:]
     _save_skip_state(skip_state)
 
 

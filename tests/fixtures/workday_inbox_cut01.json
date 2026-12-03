@@ -1,0 +1,96 @@
+{
+ "collected_at": "2026-12-03T01:20:58",
+ "stats": {
+  "ats": {
+   "boards": 1,
+   "ok": 1,
+   "failed": 0,
+   "postings": 1,
+   "new": 1,
+   "already_seen": 0,
+   "not_started": 0,
+   "skipped": 0
+  },
+  "watchlist": {
+   "boards": 1,
+   "ok": 1,
+   "failed": 0,
+   "postings": 1,
+   "new": 1,
+   "already_seen": 0,
+   "not_started": 0,
+   "skipped": 0
+  },
+  "startups": {
+   "boards": 2,
+   "ok": 1,
+   "failed": 1,
+   "postings": 1,
+   "new": 1,
+   "already_seen": 0,
+   "not_started": 0,
+   "skipped": 0
+  }
+ },
+ "failures": [
+  [
+   "startups",
+   "Example Broken",
+   "RuntimeError"
+  ]
+ ],
+ "jobs": {
+  "ats": [
+   {
+    "title": "Director of IT",
+    "company": "Example Dream Co",
+    "location": "Remote, US",
+    "work_model": "remote",
+    "apply_link": "https://exampledream.wd5.myworkdayjobs.com/en-US/Careers/job/Remote-US/Director-of-IT_R100",
+    "description": "Leads the IT team, budget and vendors.",
+    "ats": "workday",
+    "comp": "",
+    "date_posted": "2026-12-01",
+    "posted_precision": "day",
+    "watchlist_role_type": "",
+    "source": "ats",
+    "is_dream_company": true
+   }
+  ],
+  "watchlist": [
+   {
+    "title": "VP, Information Technology",
+    "company": "Example Watch Co",
+    "location": "Remote, US",
+    "work_model": "remote",
+    "apply_link": "https://examplewatch.wd1.myworkdayjobs.com/External/job/Remote/VP-Information-Technology_R200",
+    "description": "Leads the IT team, budget and vendors.",
+    "ats": "workday",
+    "comp": "",
+    "date_posted": "2026-12-01",
+    "posted_precision": "day",
+    "watchlist_role_type": "",
+    "source": "watchlist",
+    "is_dream_company": false
+   }
+  ],
+  "startups": [
+   {
+    "title": "Head of IT",
+    "company": "Example Startup",
+    "location": "Remote, US",
+    "work_model": "remote",
+    "apply_link": "https://examplestartup.wd3.myworkdayjobs.com/en-US/Jobs/job/Remote-USA/Head-of-IT_JR300",
+    "description": "Leads the IT team, budget and vendors.",
+    "ats": "workday",
+    "comp": "",
+    "date_posted": "2026-12-01",
+    "posted_precision": "day",
+    "watchlist_role_type": "",
+    "source": "startups",
+    "is_dream_company": false,
+    "tier": "startup"
+   }
+  ]
+ }
+}

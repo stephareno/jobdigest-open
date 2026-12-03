@@ -161,6 +161,7 @@ footer { margin-top: 40px; color: var(--muted); font-size: 13px; }
       <li>Apply, write, or contact anyone.</li>
       <li>Countries other than the US, without rebuilding the places file.</li>
       <li>Sources that need a login. LinkedIn is covered through its alert emails.</li>
+      <li>Read Workday reliably from GitHub's servers. Workday sometimes refuses them for days at a time; the digest says so after two days, and the optional fix runs the Workday step on your own Mac (setup guide, "Workday from your computer"; Mac only for now).</li>
       <li>Arrive on time on GitHub's schedule alone. That is the default and needs no setup, but its runs have been starting hours late, and sometimes one is skipped. The recommended fix is one command, <code>python main.py trigger-setup</code> (setup guide, phase 7, about 10 minutes, free): cron-job.org starts each run on time.</li>
     </ul></div>
     <div class="card"><h4>The model</h4><p>Built and calibrated on Claude via the Anthropic API, which it requires today. All model calls go through one module; OpenAI-compatible endpoints are the first item on the public roadmap.</p></div>

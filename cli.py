@@ -28,6 +28,8 @@ Setup and checks (no secrets needed unless noted):
   resolve        find boards for the companies in the profile's company lists: a preview first, then Continue? (--yes, --list, --max, --report-only, --guess-websites, --workdir)
   trigger-setup  on-time runs: create the cron-job.org jobs and set EXTERNAL_TRIGGER (CRONJOB_API_KEY,
                    GH_DISPATCH_TOKEN; --dry-run prints them, --remove undoes it)
+  workday-setup  before and after installing a runner for Workday on your Mac: refuses a public
+                   repository or another computer, then checks the profile switch and the runner
   google-login   sign in to Google once (the default Google access): writes GOOGLE_OAUTH_REFRESH_TOKEN
                    to .env (--no-browser prints the sign-in address instead of opening it)
   sheet-init     signed in with no GOOGLE_SHEET_ID: create the Sheet and write its ID to .env; otherwise
@@ -39,7 +41,8 @@ Setup and checks (no secrets needed unless noted):
   digest --dry-run  render the digest to out/digest_dry_run.html; changes no state (--from-calibrate, --send, --with-failed-runs FILE)
 
 Workflow internals:
-  slot digest|weekly  is this scheduled run the intended slot? (the workflows' first job)
+  slot digest|weekly|workday  is this scheduled run the intended slot? (the workflows' first job;
+                 workday: is sources.workday.fetch_on computer?)
 """
 
 
@@ -98,10 +101,21 @@ def _guard(name):
                                off_the_hour=config.CRON_OFF_THE_HOUR_MINUTES)
 
 
+def _workday_on_computer():
+    """PUB-25: fetch_workday.yml runs only with sources.workday.fetch_on computer
+    (a runner on your computer); otherwise it ends here, before queueing a job
+    no runner would pick up."""
+    import profile_loader
+    mode = (profile_loader.active()["sources"].get("workday") or {}).get("fetch_on") or "github"
+    print(f"[workday] sources.workday.fetch_on is {mode}"
+          + ("" if mode == "computer" else ": Workday is fetched in the fetch runs; nothing to do here"))
+    return mode == "computer"
+
+
 def _slot(name):
     """PUB-06: the workflows' first job. Writes run=true|false to
     $GITHUB_OUTPUT (or prints it) and exits 0 either way."""
-    line = f"run={'true' if _guard(name) else 'false'}"
+    line = f"run={'true' if (_workday_on_computer() if name == 'workday' else _guard(name)) else 'false'}"
     out = os.environ.get("GITHUB_OUTPUT")
     if out:
         with open(out, "a") as fh:
@@ -139,7 +153,7 @@ def _early(argv):
         return _profile_check()
     if cmd == "cron" and rest in ([], ["--write"]):
         return _cron(write=bool(rest))
-    if cmd == "slot" and rest in (["digest"], ["weekly"]):
+    if cmd == "slot" and rest in (["digest"], ["weekly"], ["workday"]):
         return _slot(rest[0])
     if cmd == "doctor":
         import doctor
@@ -147,6 +161,9 @@ def _early(argv):
     if cmd == "resolve":
         import resolve
         return resolve.main(rest)
+    if cmd == "workday-setup":
+        import workday_runner
+        return workday_runner.setup(rest)
     if cmd == "trigger-setup":
         import trigger
         return trigger.main(rest)

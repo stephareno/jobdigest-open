@@ -74,6 +74,9 @@ data/dream_companies.example.txt
 .github/workflows/daily.yml
 .github/workflows/weekly_summary.yml
 .github/workflows/resolve_ats.yml
+# PUB-25: Workday from your own Mac; does nothing unless
+# sources.workday.fetch_on is computer.
+.github/workflows/fetch_workday.yml
 # PUB-21: the test suite on push and pull request (no secrets), and weekly
 # Dependabot updates for the pinned actions and the Python pins.
 .github/workflows/tests.yml

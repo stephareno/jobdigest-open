@@ -692,6 +692,31 @@ def linkedin_pages():
                                               f"{runs} fetch run(s).")]
 
 
+# --- Workday (no --phase; PUB-25) ---------------------------------------------------
+
+def workday():
+    """WARN once Workday has not been checked for two days (fetch_budget.json):
+    fetch_on github, every fetch run refused; computer, no batch arrived."""
+    import fetch_budget
+    import workday_runner
+    try:
+        mode = workday_runner.fetch_on()
+    except Exception as e:                             # noqa: BLE001 -- no or broken profile
+        return [result(0, "workday", SKIP, f"no profile to read sources.workday.fetch_on from ({type(e).__name__}).")]
+    try:
+        info = fetch_budget.workday_refused() if mode == workday_runner.GITHUB else fetch_budget.workday_inbox_stale()
+    except (OSError, ValueError) as e:
+        return [result(0, "workday", WARN, f"fetch_budget.json does not parse ({type(e).__name__}).")]
+    if info:
+        line = (workday_runner.refused_notice(info) if mode == workday_runner.GITHUB
+                else workday_runner.stale_notice(info))
+        return [result(0, "workday", WARN, line)]
+    if mode == workday_runner.COMPUTER:
+        return [result(0, "workday", PASS, "sources.workday.fetch_on is computer: Workday boards are fetched on "
+                                           "your computer (fetch_workday.yml) and a batch arrived within two days.")]
+    return [result(0, "workday", PASS, "Workday has answered the fetch runs (or none has asked it yet).")]
+
+
 # --- GitHub's scheduler lag (no --phase; REV-11) -------------------------------------
 
 def scheduler_lag(fetch_runs=None):
@@ -771,7 +796,8 @@ def external_trigger(variable=None, list_jobs=None, delivery=None, now=None):
         return [result(0, name, FAIL, f"EXTERNAL_TRIGGER is true but the cron-job.org jobs could not be listed "
                                       f"({_scrub(str(e))[:160]}).")]
     by_title = {j.get("title"): j for j in listed}
-    want = trigger.trigger_jobs(delivery)
+    import workday_runner
+    want = trigger.wanted_jobs(delivery, workday=workday_runner.fetch_on() == workday_runner.COMPUTER)
     missing = [j["title"] for j in want if j["title"] not in by_title]
     off = [j["title"] for j in want if j["title"] in by_title and not by_title[j["title"]].get("enabled")]
     if missing or off:
@@ -802,7 +828,7 @@ def run(phase=None):
         return phase2()
     if phase == 3:
         return phase3()
-    return phase1() + phase2() + phase3() + state_files() + sheet_retry_files() + linkedin_pages() + external_trigger() + scheduler_lag() + scoring_cost()
+    return phase1() + phase2() + phase3() + state_files() + sheet_retry_files() + linkedin_pages() + workday() + external_trigger() + scheduler_lag() + scoring_cost()
 
 
 def summary(results, phase=None):

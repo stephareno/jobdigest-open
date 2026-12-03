@@ -36,6 +36,8 @@ from state import FAILED_FETCH_CONCLUSIONS, load_failed_fetch_runs  # noqa: F401
 from scorer import score_jobs, filter_jobs, is_disqualified, is_hard_blocked, cap_calls
 import sheet_retry
 import fetch_budget
+import workday_guard
+import workday_runner
 import config
 import scorer as scorer_module
 from sheets import (append_jobs, append_disqualified_jobs, get_unseen_jobs, get_declined_feedback,
@@ -281,6 +283,7 @@ def fetch_run(shard="auto", force_daily=False, by_clock=False):
     """
     print("=== Job Digest Agent: fetch run ===")
     fetch_budget.reset_run()                 # REV-06: this run's model-call tally
+    workday_guard.reset()                    # CUT-01: Workday is asked afresh every run
     found_at = datetime.utcnow()
     print(f"Time: {found_at.strftime('%Y-%m-%d %H:%M UTC')}")
 
@@ -338,6 +341,9 @@ def fetch_run(shard="auto", force_daily=False, by_clock=False):
     # FIL-12: persisted keys a dropped repeat matched, with the repeat's URL, so
     # the key's retention window restarts from this sighting.
     content_restamp = {}
+    # CUT-01: {content key: its pre-CUT-01 form} for repeats matched only by
+    # the old form; the re-stamp writes the new key with the old one's boards.
+    content_legacy = {}
     # CUT-01: LinkedIn postings dropped here as a repeat (content key) or by the
     # blocklist. Their URLs are marked seen with the run's other URLs, so the
     # next run does not load their job pages again (each load risks a 429).
@@ -369,8 +375,8 @@ def fetch_run(shard="auto", force_daily=False, by_clock=False):
               f"{job.get('company', '')!r} replaces the {kept.get('source')} one "
               f"(higher apply-link priority)")
 
-    def add(batch, name):
-        gated = name in TITLE_GATED_SOURCES
+    def add(batch, name, gate_as=None):
+        gated = (gate_as or name) in TITLE_GATED_SOURCES
         count = drop_title = drop_blocklist = drop_url_dedup = drop_content = 0
         for job in batch:
             title = (job.get("title") or "").strip()
@@ -397,7 +403,13 @@ def fetch_run(shard="auto", force_daily=False, by_clock=False):
             key = content_key(job)
             if key:
                 persisted = persisted_content.get(state.content_hash(key))
+                # CUT-01: a key stored before the country-prefix rule.
+                legacy = state.legacy_content_key(job) if persisted is None else None
+                if legacy:
+                    persisted = persisted_content.get(state.content_hash(legacy))
                 if persisted is not None and same_posting(persisted, url):
+                    if legacy:
+                        content_legacy[key] = legacy
                     drop_content += 1
                     content_dropped[name] += 1
                     content_restamp.setdefault(key, []).append(url)
@@ -449,6 +461,28 @@ def fetch_run(shard="auto", force_daily=False, by_clock=False):
         if SOURCE_OK.get(name) and callable(getattr(batch, "commit", None)):
             commits.append((name, batch.commit))
         add(batch, name)
+
+    # CUT-01: the one line when Workday refused this runner (workday_guard).
+    if workday_guard.summary_line():
+        print(f"[Workday] {workday_guard.summary_line()}")
+
+    # PUB-25: with sources.workday.fetch_on computer, the postings your
+    # computer fetched (workday_runner.py): .batches is [(name, gate_as, jobs)],
+    # and .done() runs once they are queued and marked seen.
+    inbox = workday_runner.read_inbox() if workday_runner.fetch_on() == workday_runner.COMPUTER else None
+    for name, gate_as, batch in (inbox.batches if inbox else ()):
+        add(batch, name, gate_as=gate_as)
+    if inbox and inbox.warning:
+        SOURCE_WARNINGS.append(("workday", inbox.warning))
+    if inbox is not None:
+        fetch_budget.record_workday_inbox(len(inbox.files), inbox.newest)
+    # PUB-25: fetched here, this run's Workday outcome, for the two-day
+    # refusal notice (fetch_budget.workday_refused). A run that asked no
+    # Workday board records nothing.
+    if inbox is None and workday_guard.asked():
+        fetch_budget.record_workday(
+            refused=workday_guard.tripped(), skipped=workday_guard.skipped(),
+            passed_gate=sum(1 for j in all_jobs if workday_runner.is_workday_link(j.get("apply_link", ""))))
 
     # REV-07: LinkedIn jobs whose page failed LINKEDIN_MAX_PAGE_FAILURES runs
     # in a row skip location, the cap and the model: recorded at score 0 below.
@@ -505,6 +539,19 @@ def fetch_run(shard="auto", force_daily=False, by_clock=False):
               f"(scoring.max_calls_per_run {cap})")
         SOURCE_WARNINGS.append(("scorer", f"cap reached: {len(held)} postings held for the next run "
                                           f"(scoring.max_calls_per_run {cap})"))
+
+    # REV-10: Built In cards carry no description. Each Built In posting that
+    # is new after the location, seen and cap checks gets its description (and
+    # its company, if the card had none) from its own page; one whose page
+    # cannot be read is dropped here, unseen, and never reaches scoring.
+    builtin_new = [j for j in new_jobs if j.get("source") == "builtin"]
+    if builtin_new:
+        from sources import builtin as builtin_source
+        with timed("Built In posting pages"):
+            builtin_ready, builtin_counts = builtin_source.fill_details(builtin_new)
+        ready_ids = {id(j) for j in builtin_ready}
+        new_jobs = [j for j in new_jobs if j.get("source") != "builtin" or id(j) in ready_ids]
+        source_summaries.append(("builtin", builtin_source.detail_summary(builtin_counts)))
 
     # Per-source seen-jobs breakdown
     src_new = Counter(j.get("source", "?") for j in new_jobs)
@@ -662,7 +709,8 @@ def fetch_run(shard="auto", force_daily=False, by_clock=False):
         if key not in content_to_mark_seen:
             restamped += 1
         content_to_mark_seen.setdefault(key, []).extend(urls)
-    marked = state.mark_content_seen_batch(list(content_to_mark_seen.items()), when=found_at)
+    marked = state.mark_content_seen_batch(list(content_to_mark_seen.items()), when=found_at,
+                                           legacy=content_legacy)
     print(f"[Dedup] persisted {marked} content keys for later runs "
           f"({restamped} re-stamped by a dropped repeat, FIL-12)")
     state.save_deferrals(deferral_counts, deferral_cleared, when=found_at)
@@ -678,6 +726,8 @@ def fetch_run(shard="auto", force_daily=False, by_clock=False):
     # after the postings from those pages are queued.
     for name, commit in commits:
         commit()
+    if inbox:
+        inbox.done()
 
     if shard is not None:
         if SOURCE_OK.get("startups") and getattr(startup_result, "complete", False):
@@ -892,6 +942,28 @@ def digest_run():
             f"in the Disqualified tab as \"LinkedIn page unavailable\".")
     sheet_notices += [fetch_budget.banner_line(day, held, limit) for day, held, limit in events
                       if day in new_ceiling_days]
+    # PUB-25: Workday not checked for two days, at most once a week while it
+    # lasts; never the reason an email is sent. fetch_on github: Workday has
+    # refused every fetch run; computer: no batch has arrived from the computer.
+    workday_key = None
+    try:
+        from zoneinfo import ZoneInfo
+        tz = ZoneInfo(profile_loader.active()["delivery"]["timezone"])
+        if workday_runner.fetch_on() == workday_runner.GITHUB:
+            info = fetch_budget.workday_refused()
+            line = info and workday_runner.refused_notice(info, tz=tz)
+        else:
+            info = fetch_budget.workday_inbox_stale()
+            line = info and workday_runner.stale_notice(info, tz=tz)
+    except (OSError, ValueError) as e:
+        print(f"::warning title=Fetch budget unreadable::{e} — no Workday line in the banner")
+        info = line = None
+    if info:
+        key = state.workday_notice_key(info["since"])
+        if state.workday_notice_due(key):
+            print(f"[Workday] {line}")
+            sheet_notices.append(line)
+            workday_key = key
     sheet_alert_keys = [f"header:{m}" for m in header_problems] + sheet_retry.alert_keys()
     new_sheet_alerts = state.unreported_sheet_alerts(sheet_alert_keys)
 
@@ -956,6 +1028,8 @@ def digest_run():
     if sent:
         state.mark_fetch_runs_reported(failed_fetch_runs)
         state.mark_ceiling_days_reported(new_ceiling_days)
+        if workday_key:
+            state.mark_workday_notice_reported(workday_key)
     state.mark_sheet_alerts_reported(sheet_alert_keys, sent)
 
     # Dequeue only after the email step returned. A send that raises leaves the

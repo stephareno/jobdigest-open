@@ -74,13 +74,18 @@ DEFAULTS = {
     "delivery.allow_public_repo": False,
     # REV-08: LinkedIn page fetching is an explicit opt-in.
     "sources.linkedin_email.fetch_pages": False,
+    # PUB-25: where Workday boards are fetched. github: in the fetch runs, like
+    # every other board; computer: on your own computer (fetch_workday.yml).
+    "sources.workday.fetch_on": "github",
 }
 # Sections the profile may leave out (their DEFAULTS apply).
 OPTIONAL_SECTIONS = {"location.work_models", "sources.status_tracking",
-                     "sources.bespoke", "sources.linkedin_email"}
+                     "sources.bespoke", "sources.linkedin_email", "sources.workday"}
 # Fields a release renamed: the old name is reported with its new one.
 RENAMED = {"roles.target_function": "roles.target_department",           # PUB-10
            "roles.exec_titles_standalone": "roles.target_titles"}         # PUB-09
+# PUB-25: sources.workday.fetch_on values.
+WORKDAY_FETCH_ON = ("github", "computer")
 _CRITERION_ID_RE = re.compile(r"[a-z][a-z0-9_]*")
 CRITERION_POINTS = (-5, 5)
 
@@ -242,6 +247,8 @@ SCHEMA = {
         "linkedin_label": STR,
         # REV-08: open each LinkedIn job's public page for its description (default false)
         "linkedin_email": {"fetch_pages": Field("bool", optional=True)},
+        # PUB-25: github (default) or computer: workday_runner.py, fetch_workday.yml
+        "workday": {"fetch_on": Field("str", optional=True)},
         "adzuna": {"queries": STR_LIST, "locations": Field("list", item="str", optional=True)},
         "jsearch": {"queries": STR_LIST},
         "builtin": {"search_urls": Field("list", item="str", optional=True), "title_queries": STR_LIST},
@@ -660,6 +667,9 @@ def _cross_checks(data, errors):
     for i, url in enumerate(get("sources.builtin.search_urls") or ()):
         if not url.startswith("https://"):
             errors.append(f"sources.builtin.search_urls[{i}]: must be an https:// URL, got {url!r}")
+    fetch_on = get("sources.workday.fetch_on")
+    if fetch_on is not None and fetch_on not in WORKDAY_FETCH_ON:
+        errors.append(f"sources.workday.fetch_on: must be one of {', '.join(WORKDAY_FETCH_ON)}, got {fetch_on!r}")
     series = get("sources.usajobs.series")
     if series is not None and not re.fullmatch(r"\d{4}", series):
         errors.append(f"sources.usajobs.series: must be a four-digit OPM job series such as \"2210\", got {series!r}")

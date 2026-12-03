@@ -329,6 +329,8 @@ sources:
   linkedin_label: test-job-alerts
   linkedin_email:
     fetch_pages: true
+  workday:
+    fetch_on: github
   adzuna:
     queries:
     - VP of IT

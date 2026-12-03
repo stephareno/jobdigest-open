@@ -145,6 +145,29 @@ def fetch_minutes(delivery):
     return [(first + i * FETCH_EVERY_MINUTES) % DAY for i in range(FETCH_RUNS)]
 
 
+WORKDAY_LEAD_MINUTES = 60          # PUB-25: the Workday job, this long before each fetch run
+WORKDAY_BODY = '{"ref": "main"}'     # fetch_workday.yml takes no inputs
+WORKDAY_VARIABLE = "WORKDAY_EXTERNAL_TRIGGER"
+
+
+def workday_job(delivery):
+    """PUB-25: one job, three times a day, WORKDAY_LEAD_MINUTES before each
+    fetch run (they share a minute past the hour, being eight hours apart)."""
+    times = sorted((m - WORKDAY_LEAD_MINUTES) % DAY for m in fetch_minutes(delivery))
+    import schedule
+    return {"title": f"{JOB_PREFIX} workday", "workflow": "fetch_workday.yml", "minutes": times[0],
+            "times": times, "days": list(schedule.CRON_DAYS), "tz": delivery["timezone"], "body": WORKDAY_BODY}
+
+
+def wanted_jobs(delivery, workday=False):
+    """trigger_jobs, plus the Workday job when sources.workday.fetch_on is computer."""
+    return trigger_jobs(delivery) + ([workday_job(delivery)] if workday else [])
+
+
+def _times(job):
+    return job.get("times") or [job["minutes"]]
+
+
 def trigger_jobs(delivery):
     """The five jobs, in the profile's zone: [{title, workflow, minutes, days, tz}].
     days are CRON_DAYS names, Sunday first."""
@@ -190,13 +213,13 @@ def job_payload(job, repo, token):
     """The cron-job.org DetailedJob for one job (docs.cron-job.org/rest-api.html)."""
     return {"url": dispatch_url(repo, job["workflow"]), "enabled": True, "saveResponses": True,
             "title": job["title"], "requestMethod": 1,           # 1 = POST
-            "schedule": {"timezone": job["tz"], "expiresAt": 0, "hours": [job["minutes"] // 60],
+            "schedule": {"timezone": job["tz"], "expiresAt": 0, "hours": sorted({t // 60 for t in _times(job)}),
                          "minutes": [job["minutes"] % 60], "mdays": [-1], "months": [-1],
                          "wdays": _wdays(job["days"])},
             "extendedData": {"headers": {"Authorization": f"Bearer {token}",
                                          "Accept": "application/vnd.github+json",
                                          "Content-Type": "application/json"},
-                             "body": BODY}}
+                             "body": job.get("body", BODY)}}
 
 
 def next_run(job, now):
@@ -206,9 +229,10 @@ def next_run(job, now):
     local = now.replace(tzinfo=timezone.utc).astimezone(tz)
     for i in range(8):
         d = local.date() + timedelta(days=i)
-        t = datetime(d.year, d.month, d.day, job["minutes"] // 60, job["minutes"] % 60, tzinfo=tz)
-        if t > local and schedule.CRON_DAYS[(t.weekday() + 1) % 7] in job["days"]:
-            return t
+        for m in _times(job):
+            t = datetime(d.year, d.month, d.day, m // 60, m % 60, tzinfo=tz)
+            if t > local and schedule.CRON_DAYS[(t.weekday() + 1) % 7] in job["days"]:
+                return t
     return None
 
 
@@ -229,7 +253,7 @@ def _consecutive(days):
 def jobs_text(jobs, nexts):
     """One line per job: title, workflow, time, days, next run (local datetimes or None)."""
     width = max(len(j["title"]) for j in jobs)
-    sched = [f"{_fmt(j['minutes'])} {j['tz']}, {_days_text(j['days'])}" for j in jobs]
+    sched = [f"{'/'.join(_fmt(t) for t in _times(j))} {j['tz']}, {_days_text(j['days'])}" for j in jobs]
     swidth = max(len(x) for x in sched)
     lines = []
     for j, s, nxt in zip(jobs, sched, nexts):
@@ -238,9 +262,9 @@ def jobs_text(jobs, nexts):
     return "\n".join(lines)
 
 
-def dry_run_text(delivery, repo, now=None):
+def dry_run_text(delivery, repo, now=None, workday=False):
     now = now or datetime.utcnow()
-    jobs = trigger_jobs(delivery)
+    jobs = wanted_jobs(delivery, workday)
     return "\n".join([
         f"trigger-setup --dry-run: nothing is sent to cron-job.org or GitHub.",
         f"Would create or update {len(jobs)} cron-job.org jobs for {repo}, then set the repository",
@@ -250,9 +274,10 @@ def dry_run_text(delivery, repo, now=None):
         f"  POST {dispatch_url(repo, '<workflow>')}",
         "  Headers: Authorization: Bearer <GH_DISPATCH_TOKEN>, Accept: application/vnd.github+json,",
         "           Content-Type: application/json",
-        f"  Body:    {BODY}",
+        f"  Body:    {BODY}" + (f" ({WORKDAY_BODY} for {JOB_PREFIX} workday)" if workday else ""),
         "  Enabled, responses saved.",
-    ]) + "\n"
+    ] + ([f"Then {WORKDAY_VARIABLE}=true, so GitHub's own scheduled Workday runs are skipped too."]
+         if workday else [])) + "\n"
 
 
 def _api(method, path, key, body=None, opener=None):
@@ -319,13 +344,14 @@ def _existing_nexts(listed, jobs, tz_of):
     return out
 
 
-def setup(delivery, repo, environ=None, api=_api, gh=_gh, sleep=None, out=print):
-    """Create or update the five jobs, then set EXTERNAL_TRIGGER=true. Returns
-    the jobs as cron-job.org lists them afterwards."""
+def setup(delivery, repo, environ=None, api=_api, gh=_gh, sleep=None, out=print, workday=False):
+    """Create or update the five jobs (six with the Workday job), then set
+    EXTERNAL_TRIGGER=true (and WORKDAY_EXTERNAL_TRIGGER=true). Returns the
+    jobs as cron-job.org lists them afterwards."""
     import time
     sleep = sleep or time.sleep
     key, token = _keys(environ)
-    jobs = trigger_jobs(delivery)
+    jobs = wanted_jobs(delivery, workday)
     found, others = _ours(api("GET", "/jobs", key).get("jobs", []), jobs, repo)
     created = 0
     for j in jobs:
@@ -350,6 +376,13 @@ def setup(delivery, repo, environ=None, api=_api, gh=_gh, sleep=None, out=print)
                            f"({(res.stderr or '').strip()[:160]}): run gh auth login (repo scope) and run again. "
                            f"Until it is set, GitHub's late scheduled runs also go ahead.")
     out(f"[trigger-setup] repository variable {VARIABLE}=true on {repo}: GitHub's own scheduled runs now skip.")
+    if workday:
+        res = gh(["variable", "set", WORKDAY_VARIABLE, "--body", "true", "--repo", repo])
+        if res.returncode != 0:
+            raise TriggerError(f"gh variable set {WORKDAY_VARIABLE} failed ({(res.stderr or '').strip()[:160]}): "
+                               f"run gh auth login (repo scope) and run again.")
+        out(f"[trigger-setup] repository variable {WORKDAY_VARIABLE}=true on {repo}: GitHub's own scheduled "
+            f"Workday runs now skip.")
     sleep(CALL_INTERVAL_SECS)
     listed = api("GET", "/jobs", key).get("jobs", [])
     return jobs, listed
@@ -368,7 +401,10 @@ def remove(delivery, repo, environ=None, api=_api, gh=_gh, sleep=None, out=print
         raise TriggerError(f"gh variable delete {VARIABLE} failed ({(res.stderr or '').strip()[:160]}); "
                            f"nothing was deleted at cron-job.org. Run gh auth login and run again.")
     out(f"[trigger-setup] repository variable {VARIABLE} removed: GitHub's own schedule runs the workflows again.")
-    jobs = trigger_jobs(delivery)
+    res = gh(["variable", "delete", WORKDAY_VARIABLE, "--repo", repo])
+    if res.returncode == 0:
+        out(f"[trigger-setup] repository variable {WORKDAY_VARIABLE} removed.")
+    jobs = wanted_jobs(delivery, workday=True)      # a Workday job is removed whatever the profile says
     found, _ = _ours(api("GET", "/jobs", key).get("jobs", []), jobs, repo)
     for j in jobs:
         if j["title"] in found:
@@ -391,16 +427,18 @@ def main(argv=None):
         raise SystemExit(USAGE)
     envfile.load()
     delivery = profile_loader.active()["delivery"]
+    import workday_runner
+    workday = workday_runner.fetch_on() == workday_runner.COMPUTER
     repo = repo_slug()
     if argv == ["--dry-run"]:
-        print(dry_run_text(delivery, repo), end="")
+        print(dry_run_text(delivery, repo, workday=workday), end="")
         return 0
     if repo == "OWNER/REPO":
         raise SystemExit("trigger-setup: no GitHub remote: run it in your clone (git remote get-url origin).")
     try:
         if argv == ["--remove"]:
             return remove(delivery, repo)
-        jobs, listed = setup(delivery, repo)
+        jobs, listed = setup(delivery, repo, workday=workday)
     except TriggerError as e:
         raise SystemExit(f"trigger-setup: {e}")
     print(f"\nThe {len(jobs)} jobs at cron-job.org:")

@@ -24,6 +24,7 @@ from bs4 import BeautifulSoup
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import workday_runner
 from sheet_dates import normalize_posted
 
 COMPANIES_YAML = Path(__file__).resolve().parent.parent / "data" / "companies.yaml"
@@ -534,12 +535,16 @@ class BoardResult(list):
     postings: postings the board returned before the title gate (None if unknown).
     error: the exception if a request failed. A failed board yields no rows and
     is reported as failed for this run; it is never parked automatically.
+    skipped: the board was not asked (Workday refusing this machine, CUT-01).
     """
 
-    def __init__(self, jobs=(), postings=None, error=None):
+    def __init__(self, jobs=(), postings=None, error=None, skipped=False):
         super().__init__(jobs)
         self.postings = postings
         self.error = error
+        # CUT-01: not asked this run because Workday is refusing the machine
+        # (workday_guard). Reported as skipped, never as failed.
+        self.skipped = skipped
 
 
 def posting_count(ats, data):
@@ -616,7 +621,7 @@ def _dispatch_board(company, ats, slug, data):
     return None
 
 
-def _fetch_workday_board(company, slug, board_url, source="ats"):
+def _fetch_workday_board(company, slug, board_url, source="ats", skip_link=None):
     """Workday has no static JSON board; its postings come from the CXS search
     endpoint that sources/watchlist.py already speaks.
 
@@ -634,10 +639,10 @@ def _fetch_workday_board(company, slug, board_url, source="ats"):
     if not (host and tenant and site):
         print(f"[ATS] Workday board for {company} missing host/tenant/site — skipping")
         return BoardResult()
-    return fetch_workday(company, host, tenant, site, source=source)
+    return fetch_workday(company, host, tenant, site, source=source, skip_link=skip_link)
 
 
-def fetch_one_board(company, ats, slug, url, source="ats"):
+def fetch_one_board(company, ats, slug, url, source="ats", skip_link=None):
     """Fetch and parse one board. Returns a list of job dicts (may be empty).
 
     Shared by the dream tier (data/companies.yaml) and the startup tier
@@ -645,9 +650,10 @@ def fetch_one_board(company, ats, slug, url, source="ats"):
     Returns a BoardResult. JSON-board transport errors raise; callers count
     them. Workday search errors never raise: they come back as a BoardResult
     with .error set and no rows, and callers report the board as failed.
+    skip_link is passed to the Workday fetch only (sources/watchlist.py).
     """
     if ats == "workday":
-        return _fetch_workday_board(company, slug, url, source=source)
+        return _fetch_workday_board(company, slug, url, source=source, skip_link=skip_link)
     resp = get_with_retry(url)
     data = resp.json()
     batch = parse_board(company, ats, slug, data)
@@ -661,17 +667,28 @@ def fetch_all():
     jobs = []
     boards = _load_boards()
     errors = 0
-    per_vendor = {}  # ats -> [boards, ok, jobs, postings]
+    per_vendor = {}  # ats -> [boards, ok, jobs, postings, skipped]
+
+    # PUB-25: sources.workday.fetch_on computer moves Workday to your computer.
+    elsewhere = workday_runner.skip_here()
+    if elsewhere:
+        moved = [b for b in boards if b.get("ats") == "workday"]
+        if moved:
+            print(f"[ATS] {len(moved)} Workday boards not fetched here: {elsewhere}")
+        boards = [b for b in boards if b.get("ats") != "workday"]
 
     for entry in boards:
         company, ats, slug = entry.get("name"), entry.get("ats"), entry.get("slug")
         url = entry.get("board_url")
         if not (company and ats and url):
             continue
-        tally = per_vendor.setdefault(ats, [0, 0, 0, 0])
+        tally = per_vendor.setdefault(ats, [0, 0, 0, 0, 0])
         tally[0] += 1
         try:
             batch = fetch_one_board(company, ats, slug, url)
+            if getattr(batch, "skipped", False):
+                tally[4] += 1          # Workday refusing this machine (workday_guard)
+                continue
             if batch.error is not None:
                 errors += 1
                 print(f"[ATS] FAILED {company} ({ats}/{slug}) [{error_kind(batch.error)}]: {batch.error}")
@@ -687,9 +704,10 @@ def fetch_all():
         time.sleep(BOARD_DELAY)
 
     print(f"[ATS] {len(jobs)} title-matched roles across {len(boards)} boards ({errors} board errors)")
-    for ats, (n, ok, found, _postings) in sorted(per_vendor.items(), key=lambda kv: -kv[1][0]):
-        print(f"[ATS] per vendor: {ats:<16} boards={n:<4} ok={ok:<4} failed={n - ok:<3} jobs={found}")
-    for ats, (_n, _ok, found, postings) in sorted(per_vendor.items(), key=lambda kv: -kv[1][0]):
+    for ats, (n, ok, found, _postings, skipped) in sorted(per_vendor.items(), key=lambda kv: -kv[1][0]):
+        print(f"[ATS] per vendor: {ats:<16} boards={n:<4} ok={ok:<4} failed={n - ok - skipped:<3} "
+              f"skipped={skipped:<3} jobs={found}")
+    for ats, (_n, _ok, found, postings, _skipped) in sorted(per_vendor.items(), key=lambda kv: -kv[1][0]):
         print(postings_line("[ATS]", ats, postings, found))
     return jobs
 

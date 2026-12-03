@@ -1,0 +1,175 @@
+name: Workday fetch (your computer)
+
+# PUB-25: Workday's job boards fetched on your own Mac instead of GitHub's
+# servers. Off unless profile.yaml says sources.workday.fetch_on: computer
+# (the default, github, fetches Workday in the normal fetch runs); setup in
+# docs/SETUP_GUIDE.md, "Workday from your computer".
+#
+# Why: Workday sometimes refuses GitHub's servers for days at a time (from
+# 2026-11-16 it answered every fetch run's first request with HTTP 429). The
+# same requests from a home computer succeed. This workflow runs on a GitHub
+# self-hosted runner on your Mac (labels self-hosted, macOS, workday), fetches
+# every Workday board one at a time (`python workday_runner.py collect`),
+# writes one file to state/workday_inbox/ and commits only that. The next
+# fetch run scores those postings like any other source and deletes the file.
+#
+# Safety, because this runs on your computer:
+#   - It starts only from a schedule or a manual dispatch: no pull_request,
+#     no push, no other trigger, so nobody else's change can start it.
+#   - It uses no secrets: only the repository's own token, to check out and
+#     to commit the inbox file, and Workday's public endpoints.
+#   - The `slot` job (on GitHub's servers) refuses a public repository before
+#     anything is sent to your computer, and the collect job checks again.
+#     A self-hosted runner on a public repository would let outsiders run code
+#     on your computer.
+#
+# When: an hour before each fetch run. cron-job.org starts it when you have
+# run `python main.py trigger-setup` (which then sets the repository variable
+# WORKDAY_EXTERNAL_TRIGGER=true, ending GitHub's own scheduled runs in the
+# `slot` job). Without it, the schedule below is the fallback, an hour before
+# fetch.yml's own schedule (04:17 / 12:17 / 20:17 UTC); GitHub often starts it
+# late, and a late batch is picked up by the next fetch run, so nothing is lost.
+#
+# Asleep or off: a queued run waits for the computer. The collect job's
+# concurrency group cancels whatever is already queued or running in it when
+# a newer run arrives (cancel-in-progress), so runs never pile up: when the
+# computer wakes, only the newest one runs. A cancelled collect has written
+# no inbox file (it writes one at the very end).
+
+on:
+  schedule:
+    - cron: '7 3,11,19 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  # GitHub-hosted, outside the concurrency group, so a run that is not wanted
+  # never reaches your computer and never cancels a real one.
+  slot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      run: ${{ steps.mode.outputs.run }}
+    steps:
+      - name: Is GitHub's scheduler starting this run?
+        id: external
+        env:
+          WORKDAY_EXTERNAL_TRIGGER: ${{ vars.WORKDAY_EXTERNAL_TRIGGER }}
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ] && [ "$WORKDAY_EXTERNAL_TRIGGER" = "true" ]; then
+            echo "ended=true" >> "$GITHUB_OUTPUT"
+            echo "cron-job.org starts this workflow; skipping GitHub's scheduled run"
+          fi
+
+      - name: Checkout the profile
+        if: steps.external.outputs.ended != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            main.py
+            extras.py
+            maintainer/
+            cli.py
+            envfile.py
+            sheet_layout.py
+            company_lists.py
+            schedule.py
+            profile_loader.py
+            places.py
+            config.py
+            profile.yaml
+            requirements.lock
+            sources/
+            data/
+
+      - name: Set up Python
+        if: steps.external.outputs.ended != 'true'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+
+      - name: Is Workday fetched on your computer?
+        id: mode
+        if: steps.external.outputs.ended != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # PUB-21: PyYAML only, hash-checked from requirements.lock
+          awk '/^pyyaml==/{p=1;print;next} p&&/^ /{print;next} {p=0}' requirements.lock > "$RUNNER_TEMP/slot.lock"
+          pip install --quiet --require-hashes --no-deps -r "$RUNNER_TEMP/slot.lock"
+          python main.py slot workday > "$RUNNER_TEMP/slot.out"
+          cat "$RUNNER_TEMP/slot.out"
+          if ! grep -qx "run=true" "$RUNNER_TEMP/slot.out"; then
+            exit 0
+          fi
+          # PUB-25: never send a job to your computer from a public repository.
+          # Failing this job skips collect (it needs slot to succeed).
+          private=$(gh api "repos/$GITHUB_REPOSITORY" --jq .private) || private=""
+          if [ "$private" != "true" ]; then
+            echo "::error::This repository is public (or its visibility could not be read), so nothing was sent to your computer. A self-hosted runner on a public repository would let anyone who opens a pull request run code on your computer. Make the repository private, or set sources.workday.fetch_on back to github and remove the runner (SETUP_GUIDE.md, Workday from your computer)."
+            exit 1
+          fi
+
+  collect:
+    needs: slot
+    if: needs.slot.outputs.run == 'true'
+    concurrency:
+      group: workday-runner
+      cancel-in-progress: true
+    runs-on: [self-hosted, macOS, workday]
+    timeout-minutes: 50
+    permissions:
+      contents: write
+    env:
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+
+      - name: Refuse to run for a public repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          private=$(gh api "repos/$GITHUB_REPOSITORY" --jq .private) || private=""
+          if [ "$private" != "true" ]; then
+            echo "::error::This repository is not private (or its visibility could not be read). Nothing was fetched."
+            exit 1
+          fi
+
+      - name: Python environment (reused while requirements.lock is unchanged)
+        run: |
+          venv="$HOME/.cache/jda-workday-runner/venv-$(shasum -a 256 requirements.lock | cut -c1-16)"
+          if [ ! -x "$venv/bin/python" ]; then
+            python3 -m venv "$venv"
+            "$venv/bin/pip" install --quiet --require-hashes -r requirements.lock
+          fi
+          echo "$venv/bin" >> "$GITHUB_PATH"
+
+      - name: Fetch every Workday board
+        run: python workday_runner.py collect
+
+      - name: Commit the inbox file
+        if: always()
+        run: |
+          git config --local user.email "action@github.com"
+          git config --local user.name "GitHub Action"
+          git add state/workday_inbox || true
+          git diff --staged --quiet && exit 0
+          git commit -m "Workday fetch: inbox batch from your computer [skip ci]"
+          for attempt in 1 2 3; do
+            if git pull --rebase origin main && git push; then
+              exit 0
+            fi
+            git rebase --abort 2>/dev/null || true
+            echo "Push attempt $attempt of 3 rejected; retrying in $((attempt * 5))s"
+            sleep $((attempt * 5))
+          done
+          echo "::error::Inbox commit could not be pushed after 3 attempts"
+          exit 1

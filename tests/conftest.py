@@ -161,3 +161,12 @@ def llm_stub(monkeypatch):
         monkeypatch.setattr(llm, "_provider", stub)
         return stub
     return install
+
+
+@pytest.fixture(autouse=True)
+def _workday_fetched_here(monkeypatch):
+    """PUB-25: sources.workday.fetch_on computer moves Workday fetching out of
+    the run. Every test runs with the default, github (Workday fetched here,
+    no inbox), whatever the profile it loads says, unless it sets computer."""
+    import workday_runner
+    monkeypatch.setattr(workday_runner, "fetch_on", lambda: workday_runner.GITHUB)

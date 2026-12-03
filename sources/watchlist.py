@@ -25,9 +25,13 @@
 import requests
 import yaml
 from bs4 import BeautifulSoup
+from email.utils import parsedate_to_datetime
+from datetime import datetime, timezone
 from pathlib import Path
 import time
+import workday_runner
 import profile_loader
+import workday_guard
 from sheet_dates import normalize_posted
 from sources.ats import BoardResult, error_kind, title_passes_for, _strip_html, _work_model
 
@@ -51,6 +55,14 @@ _GATE_TERMS = profile_loader.active()["roles"]["watchlist_gate_terms"]
 WORKDAY_SEARCH_TERMS = list(_GATE_TERMS["workday_search_terms"])
 WORKDAY_PAGE_SIZE = 20
 WORKDAY_MAX_PAGES = 10  # per search term, safety cap
+
+# CUT-01: a 429 is retried up to len(WORKDAY_429_BACKOFF_SECS) times. The wait
+# is the response's Retry-After (seconds or an HTTP date), capped at
+# WORKDAY_RETRY_AFTER_MAX_SECS so a board can never hold a worker past the
+# startup tier's budget; with no Retry-After, the backoff below. Any other
+# error fails the board at once, as before.
+WORKDAY_429_BACKOFF_SECS = (5, 15)
+WORKDAY_RETRY_AFTER_MAX_SECS = 30
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
@@ -123,15 +135,57 @@ def _workday_detail(base, tenant, site, external_path):
         return "", "", "", ""
 
 
-def _fetch_workday(company, cfg, source="watchlist"):
+def _retry_after_secs(resp):
+    """Seconds a 429's Retry-After asks for (a number or an HTTP date), or None."""
+    value = (resp.headers.get("Retry-After") or "").strip()
+    if not value:
+        return None
+    if value.isdigit():
+        return int(value)
+    try:
+        when = parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return max(0, (when - datetime.now(timezone.utc)).total_seconds())
+
+
+def _post_search(jobs_url, body, company, label):
+    """One CXS search request; a 429 is retried (see WORKDAY_429_BACKOFF_SECS).
+    Returns the response; raises like raise_for_status on a final failure."""
+    for attempt, backoff in enumerate((*WORKDAY_429_BACKOFF_SECS, None), start=1):
+        if workday_guard.tripped():           # no further request or retry this run
+            raise workday_guard.WorkdaySkipped()
+        resp = requests.post(jobs_url, json=body, headers=HEADERS, timeout=15)
+        if getattr(resp, "status_code", None) != 429 or backoff is None:
+            resp.raise_for_status()
+            return resp
+        asked = _retry_after_secs(resp)
+        wait = backoff if asked is None else min(asked, WORKDAY_RETRY_AFTER_MAX_SECS)
+        print(f"[Workday] 429 for {company} ({label}), attempt {attempt}: waiting {wait:.0f}s "
+              f"({'Retry-After ' + resp.headers.get('Retry-After', '') if asked is not None else 'no Retry-After'})")
+        time.sleep(wait)
+
+
+def _fetch_workday(company, cfg, source="watchlist", skip_link=None):
     """Pull leadership roles from a Workday tenant via the CXS JSON endpoint.
 
     Returns a BoardResult. If any search request fails, the board is failed for
-    this run: .error is set and no rows are returned. Never raises.
+    this run: .error is set and no rows are returned. Never raises. Once
+    workday_guard has tripped (Workday refusing this machine), the board is not
+    asked: .skipped is set. Its first search request's outcome is reported to
+    the guard.
+    skip_link(apply_link) -> True leaves that posting out without loading its
+    detail page (a caller that already holds it, such as a seen URL).
     """
     base = f"https://{cfg['host']}"
     tenant, site = cfg["tenant"], cfg["site"]
     jobs_url = f"{base}/wday/cxs/{tenant}/{site}/jobs"
+    if workday_guard.tripped():
+        workday_guard.note_skipped()
+        return BoardResult(skipped=True)
+    first_request = True
     seen_paths = set()
     postings = set()
     jobs = []
@@ -141,13 +195,19 @@ def _fetch_workday(company, cfg, source="watchlist"):
             body = {"appliedFacets": {}, "limit": WORKDAY_PAGE_SIZE,
                     "offset": page * WORKDAY_PAGE_SIZE, "searchText": term}
             try:
-                resp = requests.post(jobs_url, json=body, headers=HEADERS, timeout=15)
-                resp.raise_for_status()
-                data = resp.json()
+                data = _post_search(jobs_url, body, company, f"{term!r} p{page}").json()
+            except workday_guard.WorkdaySkipped:
+                workday_guard.note_skipped()
+                return BoardResult(postings=len(postings), skipped=True)
             except Exception as e:
+                if first_request:
+                    workday_guard.record(f"{cfg['host']}/{tenant}", refused=error_kind(e) == "429")
                 print(f"[Watchlist] Workday error for {company} ({term!r} p{page}) "
                       f"[{error_kind(e)}]: {e} — board failed for this run")
                 return BoardResult(postings=len(postings), error=e)
+            if first_request:
+                workday_guard.record(f"{cfg['host']}/{tenant}", refused=False)
+                first_request = False
             page_postings = data.get("jobPostings") or []
             for p in page_postings:
                 path = p.get("externalPath", "")
@@ -157,6 +217,9 @@ def _fetch_workday(company, cfg, source="watchlist"):
                 if not path or path in seen_paths or not title_passes_for(source, title):
                     continue
                 seen_paths.add(path)
+                apply_link = f"{base}/en-US/{site}{path}"
+                if skip_link is not None and skip_link(apply_link):
+                    continue
                 description, detail_loc, remote_type, start_date = _workday_detail(base, tenant, site, path)
                 date_posted, posted_precision = normalize_posted(start_date)
                 location = detail_loc or p.get("locationsText", "")
@@ -167,7 +230,7 @@ def _fetch_workday(company, cfg, source="watchlist"):
                     "location": location,
                     "work_model": work_model,
                     "comp": "",
-                    "apply_link": f"{base}/en-US/{site}{path}",
+                    "apply_link": apply_link,
                     "description": description,
                     "date_posted": date_posted,
                     "posted_precision": posted_precision,
@@ -183,7 +246,7 @@ def _fetch_workday(company, cfg, source="watchlist"):
     return BoardResult(jobs, postings=len(postings))
 
 
-def fetch_workday(company, host, tenant, site, source="ats"):
+def fetch_workday(company, host, tenant, site, source="ats", skip_link=None):
     """Fetch a resolved Workday board by host/tenant/site.
 
     Public entry point for sources/ats.py: a company resolved to Workday has no
@@ -191,7 +254,7 @@ def fetch_workday(company, host, tenant, site, source="ats"):
     unresolved dream companies with a known tenant.
     """
     return _fetch_workday(company, {"host": host, "tenant": tenant, "site": site},
-                          source=source)
+                          source=source, skip_link=skip_link)
 
 
 def fetch_all():
@@ -213,9 +276,18 @@ def fetch_all():
         print(f"[Watchlist] {len(uncovered)} unresolved companies have neither a Workday "
               f"tenant nor a career URL (not monitored): {', '.join(uncovered)}")
 
-    failed = 0
+    # PUB-25: sources.workday.fetch_on computer moves Workday to your computer.
+    elsewhere = workday_runner.skip_here()
+    if elsewhere and workday:
+        print(f"[Watchlist] {len(workday)} Workday tenants not fetched here: {elsewhere}")
+        workday = []
+
+    failed = skipped = 0
     for company in workday:
         found = _fetch_workday(company, WORKDAY_TENANTS[company])
+        if found.skipped:
+            skipped += 1          # counted in the run's one workday_guard line
+            continue
         if found.error is not None:
             failed += 1
             print(f"[Watchlist] Workday {company}: FAILED [{error_kind(found.error)}] — no rows this run")
@@ -231,7 +303,7 @@ def fetch_all():
         time.sleep(2)
 
     print(f"[Watchlist] Found {len(jobs)} roles ({len(workday)} Workday tenants, "
-          f"{failed} failed; {len(scraped)} scraped career pages)")
+          f"{failed} failed, {skipped} skipped; {len(scraped)} scraped career pages)")
     return jobs
 
 

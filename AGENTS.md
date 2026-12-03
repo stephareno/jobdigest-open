@@ -31,6 +31,7 @@ python main.py cron [--write]            schedule lines for the profile's timezo
 python main.py google-login              sign in to Google once (the default Google access)
 python main.py sheet-init                signed in: create the Sheet; otherwise tabs and headers in a blank Sheet
 python main.py profile-check             load, validate, summarize
+python main.py workday-setup             Workday from your own Mac: refuses a public repo or another computer; checks the runner
 ```
 
 ## Non-negotiable rules
@@ -93,6 +94,7 @@ tools/                    resolve_ats, probe_parked_boards, build_us_places, bui
 data/                     us_places.tsv.gz, company_lists/, companies.yaml, dream_companies.txt
 sourcing/                 parked_boards.csv, bespoke lists, startup-tier CSV (written by resolve)
 state/pending/            queued batches (workflow-written)
+state/workday_inbox/      Workday batches from your own Mac (sources.workday.fetch_on computer; workday_runner.py, fetch_workday.yml)
 docs/                     PRD.md, SETUP_GUIDE.md; index.html (the Pages site) and assets/ (its images, the sample renders)
 examples/postings/        twelve sample postings (calibrate --dir, digest --dry-run --from-calibrate)
 tests/                    conftest forces the test profile; golden/ holds rendered prompts

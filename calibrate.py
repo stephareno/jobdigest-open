@@ -559,6 +559,13 @@ def _live(args):
             passed, failed = gate(got)
             if not args.titles:
                 picked = round_robin(passed, args.max)
+                # REV-10: Built In postings get their description from their own
+                # page, as in a fetch run; one that cannot be read is not scored.
+                if any(j["source"] == "builtin" for j in picked):
+                    from sources import builtin as builtin_source
+                    ready, _ = builtin_source.fill_details([j for j in picked if j["source"] == "builtin"])
+                    ready_ids = {id(j) for j in ready}
+                    picked = [j for j in picked if j["source"] != "builtin" or id(j) in ready_ids]
                 for i, job in enumerate(picked):
                     job["file"] = job.get("apply_link") or f"{job['source']}-{i}"
                 print(f"[Calibrate] scoring {len(picked)} of {len(passed)} postings that passed "

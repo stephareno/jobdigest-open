@@ -174,7 +174,10 @@ jobs:
           git add bespoke_state.json || true
           # The rolling pass's position; without it every run restarts the pass.
           git add bespoke_cursor.json || true
-          git add state/pending || true
+          # state/pending, plus any other state/ folder a fetch run changes
+          # (a maintainer-only inbox the run consumed). The digest's own
+          # state/sheet_retry/ is never touched by a fetch run.
+          git add state || true
           # REV-06: today's model-call tally toward scoring.max_calls_per_day.
           git add fetch_budget.json || true
           git diff --staged --quiet && exit 0
