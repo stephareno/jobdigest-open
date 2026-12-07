@@ -362,6 +362,28 @@ def name_employer(job):
     return True
 
 
+def add_via(job, firm):
+    """SRC-22: note that a search firm also lists this posting.
+
+    Company becomes "<employer> (via <firm>)" unless it already names a poster
+    (a staffing firm's "(via ...)" or an earlier search firm's): one via per
+    row. posted_company keeps the name the FIL-10 content key was built from,
+    so the key does not move. Returns True when Company changed."""
+    company = (job.get("company") or "").strip()
+    firm = (firm or "").strip()
+    if not company or not firm or _VIA_RE.match(company):
+        return False
+    job.setdefault("posted_company", company)
+    job["company"] = f"{company} (via {firm})"
+    job["via_firm"] = firm
+    return True
+
+
+def via_note(job):
+    """The search firm a posting came through, or "" (SRC-22)."""
+    return (job.get("via_firm") or "").strip()
+
+
 def hiring_key(job):
     """The FIL-13 digest-time key: normalised employer + title, no location.
 
@@ -371,6 +393,10 @@ def hiring_key(job):
     title to key on.
     """
     company = company_key(employer_name(job.get("company")))
+    if company == "confidential":
+        # SRC-22: "Confidential (via <firm>)" is a different employer per firm;
+        # two firms' unnamed "COO" searches must not collapse into one card.
+        company = company_key(job.get("company"))
     title = title_key(job.get("title"))
     if not company or not title:
         return None
@@ -704,6 +730,7 @@ def _load_skip_state():
         "skipped_days": data.get("skipped_days", []),
         "alert_emails": data.get("alert_emails", []),
         "reported_fetch_runs": data.get("reported_fetch_runs", []),
+        "failed_fetch_runs": list(data.get("failed_fetch_runs") or []),
         "reported_sheet_alerts": data.get("reported_sheet_alerts", []),
         "reported_ceiling_days": data.get("reported_ceiling_days", []),
         "reported_workday_notices": data.get("reported_workday_notices", []),
@@ -742,11 +769,11 @@ def reset_skip_stats():
     reported fetch-run ids stay: a run reported last week is never reported
     again (REV-02)."""
     skip_state = _load_skip_state()
-    _save_skip_state({"run_days": [], "skipped_days": [], "alert_emails": [],
-                      "reported_fetch_runs": skip_state["reported_fetch_runs"],
-                      "reported_sheet_alerts": skip_state["reported_sheet_alerts"],
-                      "reported_ceiling_days": skip_state["reported_ceiling_days"],
-                      "linkedin_unavailable_rows": skip_state["linkedin_unavailable_rows"]})
+    # Everything but the three weekly counters survives the reset: the reported
+    # ids and keys, the dated failed-run list the summary filters by week, and
+    # the LinkedIn rows (DEL-12 follow-up: reported_workday_notices used to be
+    # dropped here, so the weekly Workday notice could repeat after a reset).
+    _save_skip_state({**skip_state, "run_days": [], "skipped_days": [], "alert_emails": []})
 
 
 # --- REV-02 / OPS-12 failed fetch runs ---------------------------------------
@@ -794,14 +821,46 @@ def unreported_fetch_runs(failed_runs):
 
 
 def mark_fetch_runs_reported(runs):
-    """Record that a sent email reported these runs (REV-02)."""
+    """Record that a sent email reported these runs (REV-02), and each run's
+    local start day in failed_fetch_runs for the weekly summary's error list
+    (DEL-12 follow-up)."""
     if not runs:
         return
     skip_state = _load_skip_state()
     ids = [str(r) for r in skip_state["reported_fetch_runs"]]
-    ids += [str(r["run_id"]) for r in runs if str(r["run_id"]) not in ids]
+    dated = [d for d in skip_state["failed_fetch_runs"] if str(d.get("run_id")) not in
+             {str(r["run_id"]) for r in runs}]
+    for r in runs:
+        if str(r["run_id"]) not in ids:
+            ids.append(str(r["run_id"]))
+        dated.append({"run_id": str(r["run_id"]), "day": _local_day(r.get("started_at"))})
     skip_state["reported_fetch_runs"] = ids[-REPORTED_FETCH_RUNS_KEEP:]
+    skip_state["failed_fetch_runs"] = dated[-REPORTED_FETCH_RUNS_KEEP:]
     _save_skip_state(skip_state)
+
+
+def _local_day(stamp):
+    """An ISO timestamp's day in delivery.timezone; today when it does not parse."""
+    import profile_loader
+    from zoneinfo import ZoneInfo
+    try:
+        when = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+        tz = ZoneInfo(profile_loader.active()["delivery"]["timezone"])
+        return (when.astimezone(tz) if when.tzinfo else when).date().isoformat()
+    except (TypeError, ValueError):
+        return profile_loader.local_today().isoformat()
+
+
+def failed_fetch_run_days(start, end):
+    """Local days (ISO, one per failed run, sorted) of the failed fetch runs a
+    sent email reported, start..end inclusive (DEL-12 follow-up)."""
+    lo, hi = start.isoformat(), end.isoformat()
+    return sorted(d["day"] for d in _load_skip_state()["failed_fetch_runs"] if lo <= d.get("day", "") <= hi)
+
+
+def alert_email_days():
+    """Local days of the alert-only emails sent since the last weekly reset (REV-02)."""
+    return list(_load_skip_state()["alert_emails"])
 
 
 def unreported_sheet_alerts(keys):

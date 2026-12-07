@@ -100,6 +100,7 @@ SOURCES = [
     ("startups", "sources.startups"),
     ("bespoke", "sources.bespoke"),
     ("usajobs", "sources.usajobs"),
+    ("search_firms", "sources.search_firms"),
 ]
 
 
@@ -348,6 +349,9 @@ def fetch_run(shard="auto", force_daily=False, by_clock=False):
     # blocklist. Their URLs are marked seen with the run's other URLs, so the
     # next run does not load their job pages again (each load risks a 429).
     linkedin_dropped_urls = []
+    # SRC-22: a search firm's copy of a role an earlier run or the queue
+    # already holds. The digest adds "(via <firm>)" to that row (pending.py).
+    via_notes = []
     funnel = Counter()
     startup_result = None
 
@@ -368,12 +372,22 @@ def fetch_run(shard="auto", force_daily=False, by_clock=False):
             return
         all_jobs[all_jobs.index(kept)] = job
         kept_by_content[key] = job
+        # SRC-22: the copy kept carries the search firm the replaced one came through.
+        state.add_via(job, state.via_note(kept))
         _drop_linkedin(kept, kept.get("apply_link", ""))
         if url:
             seen_urls.add(url)
         print(f"[Dedup] {job.get('source')} copy of {job.get('title', '')!r} at "
               f"{job.get('company', '')!r} replaces the {kept.get('source')} one "
               f"(higher apply-link priority)")
+
+    def _note_via(job):
+        """SRC-22: a search firm's copy of a posting already seen or queued."""
+        firm = state.via_note(job)
+        if firm:
+            via_notes.append({"company": state.employer_name(job.get("company")),
+                              "title": job.get("title", ""), "via": firm,
+                              "apply_link": job.get("apply_link", "")})
 
     def add(batch, name, gate_as=None):
         gated = (gate_as or name) in TITLE_GATED_SOURCES
@@ -414,6 +428,7 @@ def fetch_run(shard="auto", force_daily=False, by_clock=False):
                     content_dropped[name] += 1
                     content_restamp.setdefault(key, []).append(url)
                     _drop_linkedin(job, url)
+                    _note_via(job)
                     print(f"[Dedup] {name}: {job.get('title', '')!r} at "
                           f"{job.get('company', '')!r} already seen in an earlier run")
                     continue
@@ -422,8 +437,14 @@ def fetch_run(shard="auto", force_daily=False, by_clock=False):
                     drop_content += 1
                     content_dropped[name] += 1
                     _keep_better_copy(job, key, url)
-                    if kept_by_content.get(key) is not job:   # not the copy kept
+                    kept = kept_by_content.get(key)
+                    if kept is None:                          # the match is a queued posting
+                        _note_via(job)
+                    elif kept is not job:                     # not the copy kept
                         _drop_linkedin(job, url)
+                        if state.add_via(kept, state.via_note(job)):
+                            print(f"[Dedup] {kept.get('title', '')!r} at {state.employer_name(kept['company'])!r}: "
+                                  f"also listed by {state.via_note(job)}; one row, noted via the firm")
                     ident = board_id(url)
                     if ident and ident not in idents:
                         idents.append(ident)
@@ -691,9 +712,12 @@ def fetch_run(shard="auto", force_daily=False, by_clock=False):
     for job in scored:
         job["found_at"] = found_at.isoformat()
     label = "all" if shard is None else f"slot{shard}of{FETCH_CYCLE_SLOTS}"
-    path = pending.write_batch(scored, label, found_at=found_at, first_run=first_run)
+    path = pending.write_batch(scored, label, found_at=found_at, first_run=first_run, via_notes=via_notes)
     print(f"[Queue] {len(scored)} scored postings queued for the digest"
           f"{f' -> {PENDING_DIR}/{path.name}' if path else ''}")
+    if via_notes:
+        print(f"[Queue] {len(via_notes)} search firm notes queued for postings already seen or queued "
+              f"(the digest adds the firm to those rows)")
     # CUT-01: and the LinkedIn repeats dropped above (after the queue, like the rest).
     kept_urls = {j.get("apply_link", "") for j in all_jobs}
     dropped_li = [u for u in dict.fromkeys(linkedin_dropped_urls) if u not in kept_urls]
@@ -840,6 +864,10 @@ def digest_run():
     scored = pending.dedupe(queued)
     print(f"[Queue] {len(paths)} fetch batches, {len(queued)} queued postings, "
           f"{len(scored)} after cross-batch dedup")
+    # SRC-22: search firms that also list a posting already queued or on the
+    # Sheet. Queued postings take the note now; the rest go to the Sheet below.
+    via_notes = pending.load_via_notes(paths)
+    sheet_via_notes = pending.apply_via_notes(scored, via_notes)
     # Batches queued before FIL-09 carry the old flat location penalty: re-tier them.
     retiered = pending.retier_legacy(scored)
     print(f"[Queue] {retiered} pre-FIL-09 postings re-tiered")
@@ -914,6 +942,12 @@ def digest_run():
                 sheet_errors.append(msg)
                 failures.append((tab, sheet_row_dicts(tab, jobs), msg))
         sheet_retry.write_retry_file(failures)
+    if sheet_via_notes:
+        with timed("Search firm notes (SRC-22)"):
+            from sheets import add_via_to_rows
+            changed, unmatched = add_via_to_rows(sheet_via_notes)
+            print(f"[Via] {changed} Sheet rows noted with the search firm that also lists them; "
+                  f"{len(unmatched)} notes matched no main-index row (a Disqualified row, or a read failure)")
     sheet_errors += retry_errors + [m for m in header_problems if m not in " ".join(sheet_errors)]
     # One banner line per header problem, then per retry file still waiting
     # (this run's included).

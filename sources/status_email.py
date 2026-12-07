@@ -50,6 +50,16 @@
 # not used for LOOKBACK_DAYS are pruned. Only the digest writes the file
 # (daily.yml commits it); failed calls are never cached.
 #
+# DEL-12 follow-up (hiring activity): every reply also names the email's
+# `activity` in the candidate's own hiring process with that row's company,
+# whatever its status: application, assessment, scheduling, interview,
+# correspondence, or none. Activity on a row (high or medium confidence) goes
+# to config.ACTIVITY_LOG_FILE, keyed like the cache and dated by the email's
+# own date in delivery.timezone, kept ACTIVITY_LOG_KEEP_DAYS. The weekly
+# summary reads it for "Hiring activity this week" and for applications whose
+# row reached the Sheet only after the week ended. Written by the digest and
+# the weekly summary (same concurrency group), never by a dry run.
+#
 # Dry run: python -m sources.status_email --dry-run [--days 60]
 # replays the inbox against the live Sheet and prints every decision, writing
 # nothing. It reads the cache but never writes it.
@@ -75,13 +85,15 @@ from llm import ApiAccessError
 from config import (GMAIL_IMAP_SERVER, GMAIL_IMAP_PORT, STATUS_EMAIL_MODEL,
                     STATUS_EMAIL_MAX_BODY_CHARS, STATUS_EMAIL_MAX_ROWS,
                     STATUS_EMAIL_DRY_RUN_DAYS, STATUS_EMAIL_THINKING,
-                    STATUS_EMAIL_MAX_IN_FLIGHT, STATUS_EMAIL_CACHE_FILE)
+                    STATUS_EMAIL_MAX_IN_FLIGHT, STATUS_EMAIL_CACHE_FILE,
+                    ACTIVITY_LOG_FILE)
 import profile_loader
 import sheets
 from sheet_dates import parse_sheet_date
 from state import company_names, write_json_atomic
 
 CACHE_PATH = Path(__file__).resolve().parent.parent / STATUS_EMAIL_CACHE_FILE
+ACTIVITY_LOG_PATH = Path(__file__).resolve().parent.parent / ACTIVITY_LOG_FILE
 
 LOOKBACK_DAYS = 14
 
@@ -92,6 +104,18 @@ STATUS_NONE = "none"
 STATUSES = (STATUS_REJECTED, STATUS_INTERVIEW, STATUS_RECEIVED, STATUS_NONE)
 CONFIDENCES = ("high", "medium", "low")
 CONFIDENCE_TO_WRITE = "high"
+
+# DEL-12 follow-up: what the email is in the candidate's hiring process.
+ACTIVITY_APPLICATION = "application"
+ACTIVITY_ASSESSMENT = "assessment"
+ACTIVITY_SCHEDULING = "scheduling"
+ACTIVITY_INTERVIEW = "interview"
+ACTIVITY_CORRESPONDENCE = "correspondence"
+ACTIVITY_NONE = "none"
+ACTIVITIES = (ACTIVITY_APPLICATION, ACTIVITY_ASSESSMENT, ACTIVITY_SCHEDULING,
+              ACTIVITY_INTERVIEW, ACTIVITY_CORRESPONDENCE, ACTIVITY_NONE)
+ACTIVITY_CONFIDENCES = ("high", "medium")   # what the activity log keeps
+ACTIVITY_LOG_KEEP_DAYS = 35
 
 # Forward-only transition ranks. Declined/Closed are manual/terminal and
 # never overwritten (absent from the map on purpose).
@@ -105,6 +129,7 @@ the status of one of <<POS>> job applications. Return ONLY valid JSON, no prose,
 markdown fences:
 {"status": "Rejected" | "Interviewing" | "Applied" | "none",
  "row": <the row number from the candidate list, or null>,
+ "activity": "application" | "assessment" | "scheduling" | "interview" | "correspondence" | "none",
  "confidence": "high" | "medium" | "low",
  "reason": "<one sentence>"}
 
@@ -130,7 +155,25 @@ confirm an application), never "Interviewing" or "Rejected". Examples:
 "if we don't move forward with your application we'll keep you in mind",
 "if you are not selected for this position, keep an eye on our careers page".
 
+Activity: what the email is in <<POS>> own hiring process with the row's
+company, whatever its status:
+- application: <<SUBJ>> applied, or the employer confirms an application.
+- assessment: an assessment, test, case exercise or questionnaire to take,
+  taken, or arranged (personality or leadership assessments, skills tests,
+  work samples).
+- scheduling: arranging, proposing, confirming, moving or cancelling a call,
+  interview or meeting time with the employer, its recruiter or search firm.
+- interview: an interview, screen or meeting that happened or is happening,
+  or feedback on one.
+- correspondence: any other exchange with the employer, its recruiter or
+  search firm about <<POS>> candidacy (next steps, references, materials,
+  offers, a role paused or closed).
+- none: not about <<POS>> candidacy, and always when row is null.
+Job alerts, newsletters, marketing and emails that only mention the company
+are activity "none".
+
 Row: pick the candidate row the email is about, by company and job title.
+Give the row whenever activity is not "none", even when status is "none".
 Use null if the email is about none of them, or if you cannot tell which of
 several rows it means; never guess between rows. A line marked "[same job
 also on rows ...]" is one job listed once: if the email is about that job,
@@ -306,7 +349,12 @@ def parse_response(raw, jobs):
         except ValueError:
             raise ValueError(f"unexpected row in reply: {data.get('row')!r}")
         job = next((j for j in jobs if any(r["row"] == number for r in j["rows"])), None)
-    return {"status": status, "job": job, "confidence": confidence,
+    # A reply without activity (older replies) reads as none; an unknown value
+    # is a malformed reply like an unknown status.
+    activity = str(data.get("activity", ACTIVITY_NONE) or ACTIVITY_NONE).strip().lower()
+    if activity not in ACTIVITIES:
+        raise ValueError(f"unexpected activity in reply: {text[:200]!r}")
+    return {"status": status, "job": job, "confidence": confidence, "activity": activity,
             "reason": " ".join(str(data.get("reason", "")).split())}
 
 
@@ -363,6 +411,76 @@ def save_cache(cache, today=None, path=None, keep_days=LOOKBACK_DAYS):
     write_json_atomic(str(path or CACHE_PATH), dict(sorted(kept.items())),
                       indent=1, sort_keys=True)
     return len(cache) - len(kept)
+
+
+def email_day(fields):
+    """The email's own date in delivery.timezone (ISO), or None when its Date
+    header does not parse."""
+    from zoneinfo import ZoneInfo
+    try:
+        sent = email.utils.parsedate_to_datetime(fields["date"])
+    except Exception:
+        return None
+    if sent is None:
+        return None
+    if sent.tzinfo is None:
+        return sent.date().isoformat()
+    return sent.astimezone(ZoneInfo(profile_loader.active()["delivery"]["timezone"])).date().isoformat()
+
+
+def activity_entry(result, fields):
+    """One activity-log entry for a classified email, or None. Kept: a row was
+    named, the activity is not none and the confidence is high or medium. An
+    older reply with no activity falls back on its status (Applied is an
+    application, Interviewing an interview). A rejection is not activity."""
+    job = result.get("job")
+    if job is None or result["confidence"] not in ACTIVITY_CONFIDENCES:
+        return None
+    if result["status"] == STATUS_REJECTED:
+        return None   # the weekly summary counts rejections on their own
+    activity = result.get("activity", ACTIVITY_NONE)
+    if activity == ACTIVITY_NONE:
+        activity = {STATUS_RECEIVED: ACTIVITY_APPLICATION,
+                    STATUS_INTERVIEW: ACTIVITY_INTERVIEW}.get(result["status"], ACTIVITY_NONE)
+    day = email_day(fields)
+    if activity == ACTIVITY_NONE or not day:
+        return None
+    row = job["row"]
+    return {"day": day, "activity": activity, "row": row["row"],
+            "rows": [r["row"] for r in job["rows"]],
+            "company": row["company"], "title": row["title"]}
+
+
+def load_activity_log(path=None):
+    """{key: entry} from the activity log; {} when absent. Unreadable fails loudly."""
+    path = Path(path or ACTIVITY_LOG_PATH)
+    if not path.exists():
+        return {}
+    with open(path) as f:
+        return json.load(f)
+
+
+def save_activity_log(entries, today=None, path=None, keep_days=ACTIVITY_LOG_KEEP_DAYS):
+    """Merge entries ({key: entry}) into the log, drop entries dated more than
+    keep_days before today, write it. Returns the number of entries kept."""
+    today = today or date.today()
+    cutoff = (today - timedelta(days=keep_days)).isoformat()
+    log = load_activity_log(path)
+    log.update(entries)
+    kept = {k: v for k, v in log.items() if v.get("day", "") >= cutoff}
+    write_json_atomic(str(path or ACTIVITY_LOG_PATH), dict(sorted(kept.items())),
+                      indent=1, sort_keys=True)
+    return len(kept)
+
+
+def activity_between(start, end, path=None, entries=None):
+    """Activity-log entries dated start..end (dates), oldest first. entries:
+    extra {key: entry} (a dry run's, not written) laid over the file."""
+    log = load_activity_log(path)
+    log.update(entries or {})
+    lo, hi = start.isoformat(), end.isoformat()
+    return sorted((e for e in log.values() if lo <= e.get("day", "") <= hi),
+                  key=lambda e: (e["day"], e.get("row", 0)))
 
 
 def title_matched(text, job):
@@ -452,14 +570,16 @@ def _fetch_messages(connect, ids):
 
 def check_status_emails(dry_run=False, lookback_days=LOOKBACK_DAYS):
     """Full pass: scan inbox, prefilter, classify with Claude, update Status cells.
-    dry_run: print every decision and the writes it would make; write nothing."""
+    dry_run: print every decision and the writes it would make; write nothing.
+    Returns {"updates": {row: {"old", "new", ...}}, "activity": {key: entry}}
+    (empty when the index is unreadable); a dry run returns what it would write."""
     gmail_address = os.environ["GMAIL_ADDRESS"].strip()
     gmail_app_password = os.environ["GMAIL_APP_PASSWORD"].strip()
 
     rows = sheets.get_index_rows()
     if not rows:
         print("[StatusEmail] Index empty or unreadable — skipping")
-        return
+        return {"updates": {}, "activity": {}}
 
     since_date = (datetime.now() - timedelta(days=lookback_days)).strftime("%d-%b-%Y")
     def connect():
@@ -520,6 +640,7 @@ def check_status_emails(dry_run=False, lookback_days=LOOKBACK_DAYS):
         replies = list(pool.map(classify, candidates))
 
     updates = {}  # row number -> write details (last forward transition wins)
+    activity = {}  # cache key -> activity-log entry
     for (fields, text, jobs), (raw, usage, error, key, prompt) in zip(candidates, replies):
         email_desc = (f"email {fields['date']!r} / {fields['subject'][:70]!r} "
                       f"/ From {fields['from']!r}")
@@ -545,8 +666,11 @@ def check_status_emails(dry_run=False, lookback_days=LOOKBACK_DAYS):
             continue
 
         job, target = result["job"], result["status"]
-        print(f"[StatusEmail] DECISION {target} ({result['confidence']}) "
+        print(f"[StatusEmail] DECISION {target} ({result['confidence']}, activity {result['activity']}) "
               f"row {job['row']['row'] if job else '-'} — {result['reason']} | {fields['subject'][:80]!r}")
+        entry = activity_entry(result, fields)
+        if entry:
+            activity[key] = entry
         write_rows, why_not = decide(result, text)
         if target == STATUS_NONE:
             continue
@@ -573,23 +697,29 @@ def check_status_emails(dry_run=False, lookback_days=LOOKBACK_DAYS):
     print(f"[StatusEmail] {stats['candidates']} candidate emails, {stats['cached']} from cache, "
           f"{stats['calls']} Claude calls ({stats['failed']} failed), {stats['input_tokens']:,} input / "
           f"{stats['output_tokens']:,} output tokens")
+    print(f"[StatusEmail] {len(activity)} emails of hiring activity "
+          + ", ".join(f"{k} {sum(1 for e in activity.values() if e['activity'] == k)}"
+                      for k in ACTIVITIES if k != ACTIVITY_NONE))
     if not dry_run:
         # Before the Sheet write: a failed write re-decides from the cache next
         # run, and forward-only writes make that safe.
         pruned = save_cache(cache)
         print(f"[StatusEmail] Decision cache: {len(cache) - pruned} entries "
               f"({pruned} pruned, not used in {LOOKBACK_DAYS} days)")
+        kept = save_activity_log(activity)
+        print(f"[StatusEmail] Activity log: {kept} entries")
     if dry_run:
         days = max(len(candidate_days), 1)
         print(f"[StatusEmail] DRY RUN: nothing written. Candidates per day with mail: "
               f"{stats['candidates'] / days:.1f} over {len(candidate_days)} days "
               f"({lookback_days}-day window: {stats['candidates'] / lookback_days:.1f}/day)")
-        return
+        return {"updates": updates, "activity": activity}
     if updates:
         n = sheets.update_statuses([(r, u["new"]) for r, u in updates.items()])
         print(f"[StatusEmail] Updated {n} row(s)")
     else:
         print("[StatusEmail] No status updates")
+    return {"updates": updates, "activity": activity}
 
 
 if __name__ == "__main__":

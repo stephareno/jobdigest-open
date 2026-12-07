@@ -262,7 +262,7 @@ def test_titles_lists_passed_and_failed_with_counts_and_no_model_call(live, monk
     assert "  adzuna           3       1       1        1" in out
     assert "  jsearch          2       1       0        0" in out
     assert "usajobs     not run: USAJOBS_API_KEY missing" in out
-    assert "slow sources (ats, startups, bespoke, watchlist) run only when named" in out
+    assert "slow sources (ats, startups, bespoke, watchlist, search_firms) run only when named" in out
     assert _state_writes(live) == []
 
 

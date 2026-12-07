@@ -11,11 +11,11 @@
   },
   "recorded": {
     "model": "claude-haiku-5-5",
-    "prompt_hash": "7aabca6b46b288d3",
-    "raw": "{\"status\": \"Applied\", \"row\": 273, \"confidence\": \"high\", \"reason\": \"The email says \\\"We received your application for Senior Director, IT Business Solutions & Delivery\\\", which confirms receipt of her application for that job, and the later \\\"if you are not selected\\\" line is only hypothetical.\"}",
+    "prompt_hash": "cc042ba58bdbdfd0",
+    "raw": "{\"status\": \"Applied\", \"row\": 273, \"activity\": \"application\", \"confidence\": \"high\", \"reason\": \"The email says \\\"We received your application for Senior Director, IT Business Solutions & Delivery\\\", which confirms receipt of the application, and the hypothetical \\\"If you are not selected\\\" line does not make it a rejection.\"}",
     "usage": {
-      "input_tokens": 1412,
-      "output_tokens": 98
+      "input_tokens": 556,
+      "output_tokens": 107
     }
   }
 }

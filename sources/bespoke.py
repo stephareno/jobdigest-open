@@ -494,11 +494,13 @@ def extract_jobs(company: str, html: str, url: str,
     except Exception as exc:                          # noqa: BLE001
         return [], 0, 0, f"api_error: {exc}"
 
-    body = body.strip()
     usage = (reply_usage.input_tokens, reply_usage.output_tokens)
-    body = re.sub(r"^```(?:json)?|```$", "", body, flags=re.M).strip()
+    # SRC-22: Haiku now often fences its JSON and adds a paragraph of prose
+    # after it. llm.parse_json reads the first object and ignores the rest
+    # (the CUT-01 fix for scoring); plain json.loads failed every such reply,
+    # left the page never-extracted and re-read it on every pass.
     try:
-        parsed = json.loads(body)
+        parsed = llm.parse_json(body)
         jobs = [j for j in parsed.get("jobs", []) if isinstance(j, dict)]
     except (ValueError, AttributeError):
         return [], usage[0], usage[1], "unparseable_response"

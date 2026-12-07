@@ -11,11 +11,11 @@
   },
   "recorded": {
     "model": "claude-haiku-5-5",
-    "prompt_hash": "6054c11e4df345d1",
-    "raw": "{\"status\": \"Rejected\", \"row\": 273, \"confidence\": \"high\", \"reason\": \"The email says Axon's hiring team \\\"reviewed your application for the Senior Director, IT Business Solutions & Delivery role and decided to proceed with other candidates for the position at this time.\\\"\"}",
+    "prompt_hash": "1b0f9d866685448a",
+    "raw": "{\"status\": \"Rejected\", \"row\": 273, \"activity\": \"application\", \"confidence\": \"high\", \"reason\": \"Axon's talent team says it reviewed Sam's application for the Senior Director, IT Business Solutions & Delivery role and decided to proceed with other candidates.\"}",
     "usage": {
-      "input_tokens": 1391,
-      "output_tokens": 94
+      "input_tokens": 535,
+      "output_tokens": 92
     }
   }
 }

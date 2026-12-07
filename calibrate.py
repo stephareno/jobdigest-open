@@ -208,7 +208,7 @@ def _cache_line(cost):
 # Bespoke's state saves are switched off.
 
 FAST_SOURCES = ("adzuna", "jsearch", "builtin", "usajobs")
-SLOW_SOURCES = ("ats", "startups", "bespoke", "watchlist")
+SLOW_SOURCES = ("ats", "startups", "bespoke", "watchlist", "search_firms")
 # Beyond the source's own secrets in envfile.SECRETS.
 EXTRA_KEYS = {"usajobs": ("GMAIL_ADDRESS",), "bespoke": ("ANTHROPIC_API_KEY",)}
 DEFAULT_MAX = 15

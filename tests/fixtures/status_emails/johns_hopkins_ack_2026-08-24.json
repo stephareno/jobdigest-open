@@ -11,11 +11,11 @@
   },
   "recorded": {
     "model": "claude-haiku-5-5",
-    "prompt_hash": "3b3519bf1084f762",
-    "raw": "{\"status\": \"Applied\", \"row\": 585, \"confidence\": \"high\", \"reason\": \"The email confirms receipt of her application for the IT Operating Unit Director position, saying it \\\"has been received\\\" and is \\\"pending review\\\", while the mention of being contacted to schedule an interview is only hypothetical (\\\"if your experience and qualifications are deemed a suitable match\\\").\"}",
+    "prompt_hash": "a703f6352f6c6362",
+    "raw": "{\"status\": \"Applied\", \"row\": 585, \"activity\": \"application\", \"confidence\": \"high\", \"reason\": \"The employer confirms receipt of the application for the IT Operating Unit Director position (\\\"Your application has been received\\\"), and the interview mention is hypothetical (\\\"You may be contacted... if your experience and qualifications are deemed a suitable match\\\").\"}",
     "usage": {
-      "input_tokens": 1382,
-      "output_tokens": 122
+      "input_tokens": 526,
+      "output_tokens": 118
     }
   }
 }

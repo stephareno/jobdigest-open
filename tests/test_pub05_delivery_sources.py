@@ -140,7 +140,7 @@ def test_a_disabled_source_is_never_imported(tmp_path):
     assert "[adzuna] disabled in profile" in lines
     assert lines[-3] == "not imported"
     assert "adzuna" not in lines[-2].split(",") and "jsearch" in lines[-2].split(",")
-    assert lines[-1] == "jsearch,linkedin_email,builtin,ats,watchlist,usajobs"
+    assert lines[-1] == "jsearch,linkedin_email,builtin,ats,watchlist,usajobs,search_firms"
 
 
 def test_wellfound_false_never_touches_the_module():

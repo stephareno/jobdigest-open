@@ -11,11 +11,11 @@
   },
   "recorded": {
     "model": "claude-haiku-5-5",
-    "prompt_hash": "696cb59f20cdf108",
-    "raw": "{\"status\": \"none\", \"row\": null, \"confidence\": \"high\", \"reason\": \"This is a LinkedIn job alert listing similar jobs, not an employer decision about the candidate's own application, so it does not change any row's status.\"}",
+    "prompt_hash": "e3db9dd550ad2324",
+    "raw": "{\"status\": \"none\", \"row\": null, \"activity\": \"none\", \"confidence\": \"high\", \"reason\": \"This is a LinkedIn job alert listing similar jobs (\\\"these similar jobs may be a fit\\\"), not correspondence about any of Sam's applications.\"}",
     "usage": {
-      "input_tokens": 2087,
-      "output_tokens": 74
+      "input_tokens": 1231,
+      "output_tokens": 86
     }
   }
 }

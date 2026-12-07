@@ -529,6 +529,7 @@ sources:
     startups: true          # startup-tier ATS boards (sourcing/startups_ats_resolved.csv)
     bespoke: true           # careers pages with no fetchable board (sourcing/startups_unresolved.csv)
     usajobs: true           # USAJOBS federal postings (USAJOBS_API_KEY)
+    search_firms: true      # executive search firms' open-role pages; does nothing until firms are listed
     wellfound: false        # parked: zero postings from GitHub runner IPs
   # Inbox readers. They find no postings; they update rows already in the Sheet.
   status_tracking:

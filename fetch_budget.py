@@ -231,3 +231,40 @@ def workday_inbox_stale(now=None, path=None):
     if now - since < timedelta(hours=WORKDAY_REFUSED_HOURS):
         return None
     return {"since": since, "never": never}
+
+
+# --- source errors by run, for the weekly summary (DEL-12 follow-up) -------------
+
+LINKEDIN_FAILURE_KEYS = ("blocked", "login_wall", "empty", "error")
+
+
+def source_error_runs(start, end, path=None, tz=None):
+    """Fetch runs dated start..end (dates, inclusive) that logged a source
+    error, by source: {"LinkedIn": [{"day", "failed", "unavailable"}, ...],
+    "Workday": [{"day", "skipped"}, ...]}, each list oldest first. A LinkedIn
+    run counts when any page failed (blocked, login wall, empty, error); a
+    Workday run when fetch_on github and Workday refused it. Sources with no
+    such run are absent. tz: a tzinfo for Workday's UTC stamps (default the
+    profile's delivery.timezone)."""
+    from zoneinfo import ZoneInfo
+    import profile_loader
+    data = load(path)
+    lo, hi = start.isoformat(), end.isoformat()
+    out = {}
+    linkedin = [{"day": r["day"], "failed": sum(r.get(k, 0) for k in LINKEDIN_FAILURE_KEYS),
+                 "unavailable": r.get("unavailable", 0)}
+                for r in data["linkedin_runs"]
+                if lo <= r.get("day", "") <= hi and any(r.get(k, 0) for k in LINKEDIN_FAILURE_KEYS)]
+    if linkedin:
+        out["LinkedIn"] = sorted(linkedin, key=lambda r: r["day"])
+    tz = tz or ZoneInfo(profile_loader.active()["delivery"]["timezone"])
+    workday = []
+    for r in data["workday_runs"]:
+        if r.get("mode") != "github" or not r.get("refused"):
+            continue
+        day = _at(r["at"]).astimezone(tz).date().isoformat()
+        if lo <= day <= hi:
+            workday.append({"day": day, "skipped": r.get("skipped", 0)})
+    if workday:
+        out["Workday"] = sorted(workday, key=lambda r: r["day"])
+    return out

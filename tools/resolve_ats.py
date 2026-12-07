@@ -480,6 +480,13 @@ class HostThrottle:
             jitter = random.uniform(0, delay_for_key)
             self._next_ok[key] = loop.time() + delay_for_key + jitter
 
+    def at_least(self, host: str, seconds: float) -> None:
+        """Raise the courtesy delay for `host`'s domain to at least `seconds`
+        (a robots.txt Crawl-delay)."""
+        key = throttle_key(host)
+        if seconds > max(self._base_delay, self._overrides.get(key, 0.0)):
+            self._overrides = {**self._overrides, key: float(seconds)}
+
 
 async def probe(
     client: httpx.AsyncClient,
@@ -1142,6 +1149,15 @@ class RobotsCache:
             return self._parsers[host].can_fetch(CAREERS_UA, url)
         except Exception:
             return True
+
+    def crawl_delay(self, url: str) -> float:
+        """The Crawl-delay robots.txt sets for us on `url`'s host (0 if none or
+        not yet fetched)."""
+        parser = self._parsers.get(urlsplit(url).netloc)
+        try:
+            return float(parser.crawl_delay(CAREERS_UA) or 0) if parser else 0.0
+        except Exception:
+            return 0.0
 
 
 class Fetched(NamedTuple):

@@ -199,7 +199,9 @@ def test_weekly_reset_keeps_the_reported_runs(pipeline):
     state.reset_skip_stats()
     skip = _skip_state(pipeline)
     assert skip == {"run_days": [], "skipped_days": [], "alert_emails": [], "reported_fetch_runs": ["104"],
-                    "reported_sheet_alerts": [], "reported_ceiling_days": [], "linkedin_unavailable_rows": {}}
+                    "failed_fetch_runs": [{"run_id": "104", "day": "2026-10-05"}],
+                    "reported_sheet_alerts": [], "reported_ceiling_days": [], "reported_workday_notices": [],
+                    "linkedin_unavailable_rows": {}}
     assert state.unreported_fetch_runs([_failed(104)]) == []
 
 
@@ -215,12 +217,14 @@ def test_old_skip_state_files_load(pipeline):
     assert state.unreported_fetch_runs([_failed(104)]) == [_failed(104)]
 
 
-@pytest.mark.parametrize("alerts, text", [(0, "0 alert emails"), (1, "1 alert email sent"),
-                                          (2, "2 alert emails")])
-def test_weekly_summary_counts_the_alert_emails(alerts, text):
+@pytest.mark.parametrize("alerts, text", [(1, "Alert emails: 1 sent"), (2, "Alert emails: 2 sent")])
+def test_weekly_summary_lists_the_alert_emails_never_a_zero(alerts, text):
+    """DEL-12 follow-up: alert emails are listed as source errors; with none
+    the summary says "No source errors.", never "0 alert emails"."""
     out = weekly_summary.build_summary([], date(2026, 10, 10), skip_stats=(2, 6), alert_emails=alerts)
-    assert f"2 of 6 run days quiet. {text}" in out
-    assert "sent for failed fetch runs." in out
+    assert text in out and "No source errors." not in out
+    quiet = weekly_summary.build_summary([], date(2026, 10, 10), skip_stats=(2, 6), alert_emails=0)
+    assert "No source errors." in quiet and "0 alert" not in quiet
 
 
 # ----------------------------------------------------------------- dry run

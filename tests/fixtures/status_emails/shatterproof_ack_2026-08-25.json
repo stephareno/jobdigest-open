@@ -11,11 +11,11 @@
   },
   "recorded": {
     "model": "claude-haiku-5-5",
-    "prompt_hash": "689d514a2a53299d",
-    "raw": "{\"status\": \"Applied\", \"row\": 552, \"confidence\": \"high\", \"reason\": \"The email confirms receipt of her resume with 'we've received your resume' and 'Thank you for your interest in employment at Shatterproof', while the 'we will contact you' line is hypothetical and does not signal a decision.\"}",
+    "prompt_hash": "0717cce4521cf946",
+    "raw": "{\"status\": \"Applied\", \"row\": 552, \"activity\": \"application\", \"confidence\": \"high\", \"reason\": \"The email from Shatterproof says \\\"we've received your resume\\\" and \\\"Thank you for your interest in employment,\\\" confirming receipt of the application, with only a hypothetical \\\"if your qualifications match our needs, we will contact you\\\" about next steps.\"}",
     "usage": {
-      "input_tokens": 1057,
-      "output_tokens": 101
+      "input_tokens": 201,
+      "output_tokens": 118
     }
   }
 }

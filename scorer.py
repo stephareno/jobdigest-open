@@ -77,6 +77,11 @@ def score_jobs(jobs, declined_feedback=None):
             continue
         result = _score_single(job, feedback_block)
         job.update(result)
+        if job.get("employer_confidential"):
+            # SRC-22: whatever the reply says, an unnamed client is never a
+            # cool company, and never profiled as the search firm (DEL-14).
+            job["is_cool_company_wrong_role"] = False
+            job["hiring_company"] = ""
         # work_model above is often more accurate than what the ATS parser gave
         # main.py (FIL-08): most ATS APIs never expose a hybrid/onsite signal,
         # so the pre-scoring work_model is frequently blank, and needs_relo()/
@@ -223,6 +228,9 @@ Description: {job.get('description', 'None')[:JD_CHARS]}
     if job.get("title_only"):
         # REV-08: a LinkedIn alert with no page fetched (fetch_pages false).
         jd = (f"\n{TITLE_ONLY_LINE}\n" + jd)
+    if job.get("employer_confidential"):
+        # SRC-22: a search firm's unnamed client.
+        jd = (f"\n{CONFIDENTIAL_EMPLOYER_LINE}\n" + jd)
     user_content = f"Score this job:\n{jd}"
     if feedback_block:
         user_content = f"{feedback_block}\n\n{user_content}"
@@ -364,6 +372,16 @@ def dealbreaker_evidence(result, criteria=None):
 
 
 # REV-08: the line a title-only posting's scoring call carries.
+# SRC-22: a search firm posting whose client is not named. Company-based
+# scoring is skipped for it: no company appeal, no sector tier, no
+# cool-company flag (the dream-company path is off in code: the employer
+# "Confidential" is never on the list).
+CONFIDENTIAL_EMPLOYER_LINE = (
+    "Employer not named: a search firm is recruiting for an unnamed client. Do not award or deduct "
+    "points for company appeal or for the client's sector; score them as 0. Judge mission and values "
+    "only from what the posting says, set is_cool_company_wrong_role to false, and set hiring_company "
+    "to \"\" (never the search firm).")
+
 TITLE_ONLY_LINE = ('Description unavailable: judge from the title and company only. '
                    'function_fit may be "unknown".')
 

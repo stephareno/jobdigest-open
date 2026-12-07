@@ -314,6 +314,7 @@ sources:
     startups: true
     bespoke: true
     usajobs: true
+    search_firms: true
     wellfound: false
   status_tracking:
     enabled: true

@@ -374,3 +374,28 @@ def test_no_per_run_extraction_cap(monkeypatch):
     assert run.stats["extracted"] == 400                  # run_rolling with no cap given: uncapped
     # REV-06: fetch_all passes a cap (config default, profile override, daily ceiling).
     assert bespoke.config.BESPOKE_MAX_EXTRACTIONS_PER_RUN == 60
+
+
+# ------------------------------------------------- SRC-22: replies with prose
+
+def test_extract_reads_a_fenced_reply_with_prose_after_it(llm_stub):
+    """Haiku fences the JSON and explains itself afterwards (seen on 32 of 39
+    pages, 3 Dec). That is a read page with its listings, not an error."""
+    reply = ('```json\n{"jobs": [{"title": "VP, IT", "location": "", "url": "", '
+             '"company": "Acme"}]}\n```\n\nThe page lists one opening, the VP of IT.')
+    llm_stub(lambda call: reply)
+    jobs, _, _, err = bespoke.extract_jobs("Acme", "<html></html>", "https://acme.com/careers")
+    assert err == ""
+    assert [j["title"] for j in jobs] == ["VP, IT"]
+
+
+def test_extract_reads_an_empty_list_followed_by_prose(llm_stub):
+    llm_stub(lambda call: '```json\n{"jobs": []}\n```\n\nThe page has no {open} roles listed.')
+    jobs, _, _, err = bespoke.extract_jobs("Acme", "<html></html>", "https://acme.com/careers")
+    assert (jobs, err) == ([], "")
+
+
+def test_extract_still_reports_a_reply_with_no_json(llm_stub):
+    llm_stub(lambda call: "I could not read this page.")
+    _, _, _, err = bespoke.extract_jobs("Acme", "<html></html>", "https://acme.com/careers")
+    assert err == "unparseable_response"

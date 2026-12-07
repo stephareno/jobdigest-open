@@ -11,11 +11,11 @@
   },
   "recorded": {
     "model": "claude-haiku-5-5",
-    "prompt_hash": "0a649853ca640e20",
-    "raw": "{\"status\": \"none\", \"row\": null, \"confidence\": \"high\", \"reason\": \"This is a welcome email from the JHU careers system listing profile-building steps and job alerts, and it does not mention any specific application or decision.\"}",
+    "prompt_hash": "c3be733911632871",
+    "raw": "{\"status\": \"none\", \"row\": null, \"activity\": \"none\", \"confidence\": \"high\", \"reason\": \"This is a welcome email from the JHU careers portal with a profile checklist and job alert setup, with no mention of any specific application or candidacy.\"}",
     "usage": {
-      "input_tokens": 1359,
-      "output_tokens": 71
+      "input_tokens": 503,
+      "output_tokens": 80
     }
   }
 }

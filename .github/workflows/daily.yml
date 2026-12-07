@@ -223,6 +223,8 @@ jobs:
           git add company_profiles.json || true
           # TRK-12: status-email decision cache, written by the digest only.
           git add status_email_cache.json || true
+          # DEL-12 follow-up: hiring activity found by status tracking.
+          git add activity_log.json || true
           # -A stages the deletions of the batches this digest sent.
           git add -A state/pending || true
           # REV-03: Sheet rows a write failed on, and the files a replay

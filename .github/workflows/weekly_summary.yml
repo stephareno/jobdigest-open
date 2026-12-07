@@ -180,7 +180,10 @@ jobs:
           GOOGLE_OAUTH_REFRESH_TOKEN: ${{ secrets.GOOGLE_OAUTH_REFRESH_TOKEN }}
           GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
           RECIPIENT_EMAIL: ${{ secrets.RECIPIENT_EMAIL }}
-        # The slot job has already decided this is the intended run.
+        # The slot job has already decided this is the intended run. It runs
+        # the digest's inbox passes first (DEL-12 follow-up), so it writes the
+        # status cache and activity log as the digest does; this workflow
+        # shares the repo-state-writers group with daily.yml, so never at once.
         run: python weekly_summary.py
 
       - name: Commit skip-counter reset
@@ -188,8 +191,10 @@ jobs:
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Action"
           git add skip_state.json || true
+          # DEL-12 follow-up: the inbox pass before the summary.
+          git add status_email_cache.json activity_log.json || true
           git diff --staged --quiet && exit 0
-          git commit -m "Reset weekly skipped-day counter [skip ci]"
+          git commit -m "Reset weekly skipped-day counter, status cache and activity log [skip ci]"
           # Another workflow can push between our rebase and our push; retry the
           # pair so that race cannot fail the run and drop this state commit.
           for attempt in 1 2 3; do

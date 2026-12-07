@@ -22,6 +22,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import profile_loader
+import state
 from config import PENDING_DIR, function_fit_value, source_key, source_rank
 from location import FIL09_TIER_FIELDS, apply_location_tier
 from state import (board_id, content_key, employer_board, hiring_key, normalize_url,
@@ -34,9 +35,12 @@ def pending_dir():
     return REPO_ROOT / PENDING_DIR
 
 
-def write_batch(jobs, label, found_at=None, first_run=False):
-    """Queue one fetch run's scored postings. Returns the file written, or None if empty."""
-    if not jobs:
+def write_batch(jobs, label, found_at=None, first_run=False, via_notes=()):
+    """Queue one fetch run's scored postings. Returns the file written, or None if empty.
+
+    SRC-22: via_notes are search firms that also list a posting an earlier run
+    or the queue already holds; a batch may carry notes and no jobs."""
+    if not jobs and not via_notes:
         return None
     found_at = found_at or datetime.utcnow()
     stamp = found_at.strftime("%Y%m%dT%H%M%S%fZ")
@@ -46,6 +50,7 @@ def write_batch(jobs, label, found_at=None, first_run=False):
         "label": label,
         "first_run": bool(first_run),
         "jobs": jobs,
+        **({"via_notes": list(via_notes)} if via_notes else {}),
     }, indent=1, default=str)
     return path
 
@@ -142,6 +147,8 @@ def _merge_loser(winner, loser):
         winner["warm_contact"] = loser["warm_contact"]
     if not winner.get("linkedin_url") and loser.get("linkedin_url"):
         winner["linkedin_url"] = loser["linkedin_url"]
+    # SRC-22: one row for the role, noting the search firm that also lists it.
+    state.add_via(winner, state.via_note(loser))
     winner.setdefault("merged_from", [])
     if loser.get("source") and loser["source"] not in winner["merged_from"]:
         winner["merged_from"].append(loser["source"])
@@ -342,6 +349,37 @@ def retier_legacy(jobs):
                   f"{job.get('company', '')} ({job.get('location', '')!r}) "
                   f"{before} → {job['score']} ({job['location_reason']})")
     return count
+
+
+def load_via_notes(paths):
+    """SRC-22: every search firm note in these batch files, oldest first."""
+    notes = []
+    for path in paths:
+        with Path(path).open() as f:
+            notes += json.load(f).get("via_notes") or []
+    return notes
+
+
+def apply_via_notes(jobs, notes):
+    """Add each note's firm to the queued posting it names (employer + title,
+    as FIL-13 matches them). Returns the notes no queued posting took, for
+    the Sheet."""
+    by_key = {}
+    for job in jobs:
+        key = state.hiring_key(job)
+        if key:
+            by_key.setdefault(key, []).append(job)
+    left = []
+    for note in notes:
+        key = state.hiring_key({"company": note.get("company"), "title": note.get("title")})
+        targets = by_key.get(key) if key else None
+        if not targets:
+            left.append(note)
+            continue
+        for job in targets:
+            if state.add_via(job, note.get("via")):
+                print(f"[Via] {job.get('title', '')!r} at {note.get('company')!r}: also listed by {note.get('via')}")
+    return left
 
 
 def content_keys():

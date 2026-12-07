@@ -553,7 +553,9 @@ def enrich_blurbs(jobs, cache_path=CACHE_PATH, today=None,
             continue
         key = name.casefold()
         if key not in by_company:
-            chain = resolve_all(name, job.get("apply_link", ""), job.get("website", ""))
+            # SRC-22: a search firm posting's link is the firm's site, never the client's.
+            apply_link = "" if job.get("via_firm") else job.get("apply_link", "")
+            chain = resolve_all(name, apply_link, job.get("website", ""))
             if not chain:
                 stats["no_site"] += 1
                 print(f"[Profile] {name}: no site found; blurb kept")

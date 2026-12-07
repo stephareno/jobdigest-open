@@ -574,6 +574,36 @@ def update_row_fields(row_number, fields):
         return False
 
 
+def add_via_to_rows(notes):
+    """SRC-22: add "(via <firm>)" to the Company of each main-index row a
+    search firm also lists (employer + title, as FIL-13 matches them). A row
+    that already names a poster keeps it. Returns (rows changed, notes that
+    matched no row)."""
+    import state
+    if not notes:
+        return 0, []
+    rows = get_index_rows()
+    by_key = {}
+    for r in rows:
+        key = state.hiring_key({"company": r["company"], "title": r["title"]})
+        if key:
+            by_key.setdefault(key, []).append(r)
+    changed, unmatched = 0, []
+    for note in notes:
+        key = state.hiring_key({"company": note.get("company"), "title": note.get("title")})
+        matched = by_key.get(key) if key else None
+        if not matched:
+            unmatched.append(note)
+            continue
+        for r in matched:
+            job = {"company": r["company"]}
+            if state.add_via(job, note.get("via")) and update_row_fields(r["row"], {"Company": job["company"]}):
+                print(f"[Via] row {r['row']}: {r['title']!r} now reads {job['company']!r}")
+                r["company"] = job["company"]
+                changed += 1
+    return changed, unmatched
+
+
 def status_date():
     """DEL-12: the Status Date written beside every Status change: the run's
     date in the profile's delivery.timezone (PUB-05; the weekly summary counts

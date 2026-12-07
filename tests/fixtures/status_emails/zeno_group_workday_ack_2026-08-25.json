@@ -11,11 +11,11 @@
   },
   "recorded": {
     "model": "claude-haiku-5-5",
-    "prompt_hash": "d527733fe632f543",
-    "raw": "{\"status\": \"Applied\", \"row\": 521, \"confidence\": \"high\", \"reason\": \"The email says \\\"we received your application for Senior Vice President, AI & Technology Programs\\\", which confirms receipt, while the \\\"will be in touch if your experience... match\\\" and \\\"If you are not selected\\\" lines are only hypothetical and not a decision.\"}",
+    "prompt_hash": "29538298be5bd78f",
+    "raw": "{\"status\": \"Applied\", \"row\": 521, \"activity\": \"application\", \"confidence\": \"high\", \"reason\": \"The email confirms receipt of their application for Senior Vice President, AI & Technology Programs ('we received your application'), with no decision or interview invitation yet.\"}",
     "usage": {
-      "input_tokens": 1154,
-      "output_tokens": 111
+      "input_tokens": 298,
+      "output_tokens": 88
     }
   }
 }

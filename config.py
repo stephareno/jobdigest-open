@@ -157,6 +157,7 @@ SOURCE_DISPLAY_NAMES = {
     "startups": "Startup",
     "bespoke": "Bespoke",
     "usajobs": "USAJOBS",
+    "search_firms": "Search Firm",
     "wellfound": "Wellfound",
 }
 # PUB-23: display names of maintainer-only sources (extras.py); none in the public template.
@@ -196,6 +197,7 @@ SOURCE_BUDGET_SECS = {               # per source key; a source over budget is a
     # only catches a hang, and an abandoned Bespoke run saves nothing.
     "bespoke": 300 + 60,
     "usajobs": 180,                  # SRC-20: ~7 searches, a few pages each
+    "search_firms": 260,             # SRC-22: firms in parallel, each under SEARCH_FIRM_TIME_LIMIT_SECS
 }
 STARTUP_FETCH_BUDGET_SECS = 10 * 60  # startup tier stops picking up boards after this
 STARTUP_FETCH_WORKERS = 12           # concurrent board fetches in the startup tier
@@ -233,7 +235,8 @@ TWO_DAY_VENDOR_ORDER = (
 # fetch.yml always takes them (`main.py fetch --daily-sources`). Adzuna and
 # JSearch have API quotas, so their daily call count must not grow; the rest
 # gain nothing from intraday runs while the digest is sent once a day.
-DAILY_SOURCES = ("adzuna", "jsearch", "linkedin_email", "builtin", "ats", "watchlist", "usajobs")
+DAILY_SOURCES = ("adzuna", "jsearch", "linkedin_email", "builtin", "ats", "watchlist", "usajobs",
+                 "search_firms")
 # Sources taken on every fetch run. Startup is sharded across runs; Bespoke
 # continues its rolling cursor, so skipping a run would only slow the pass.
 EVERY_RUN_SOURCES = ("startups", "bespoke")
@@ -287,7 +290,9 @@ SLOT_GUARD_MINUTES = 30
 # read as sources: the direct ATS and careers-page fetchers give a company URL,
 # LinkedIn gives a LinkedIn one, Built In is a job board, JSearch and Adzuna
 # are aggregators. This is NOT main.SOURCES order, which is fetch order.
-SOURCE_PRIORITY = ("ats", "startups", "watchlist", "bespoke", "usajobs",
+# SRC-22: a search firm's page is about the role but is not the employer's own
+# site, so it ranks below every employer board and above LinkedIn.
+SOURCE_PRIORITY = ("ats", "startups", "watchlist", "bespoke", "usajobs", "search_firms",
                    "linkedin_email", "builtin", "jsearch", "adzuna")
 
 
@@ -350,6 +355,9 @@ STATUS_EMAIL_MAX_IN_FLIGHT = 8        # concurrent classification calls (~500 pe
 # TRK-12: Claude's reply per email, reused while the prompt is unchanged.
 # Written only by the digest (daily.yml commits it), never by fetch.yml.
 STATUS_EMAIL_CACHE_FILE = "status_email_cache.json"
+# DEL-12 follow-up: hiring activity the status-email pass found, by email date
+# (sources/status_email.py); read by the weekly summary.
+ACTIVITY_LOG_FILE = "activity_log.json"
 
 # DEL-05 (PRD §7): a role is flagged fresh in the digest when posted within
 # this many hours (time sources) or today/yesterday in ET (date-only sources).
@@ -420,6 +428,10 @@ STATUS_INTERVIEWING = "Interviewing"
 STATUS_NO_ACTION = "No action taken"
 STATUS_DECLINED = "Declined"
 STATUS_CLOSED = "Closed"
+# DEL-12 follow-up: the company paused or closed the role. Set by hand, like
+# Declined and Closed: never overwritten by status tracking, never counted as
+# Interviewing or Rejected; the weekly summary lists it on its own line.
+STATUS_CLOSED_BY_COMPANY = "Closed by company"
 
 GMAIL_IMAP_SERVER = "imap.gmail.com"
 GMAIL_IMAP_PORT = 993
@@ -624,3 +636,18 @@ WEBSITE_GUESS_TOKENS = (80, 21)
 # claude-sonnet-4-6: 3,246 input and 205 output tokens a call, $0.0128 a call);
 # doctor prices a call with it.
 SCORING_TOKENS_PER_CALL = (3_246, 205)
+
+
+# --- SRC-22: executive search firm pages (sources/search_firms.py) -----------
+# The firms come from the maintainer's list (extras hook SEARCH_FIRMS); none
+# listed, the source does nothing. Each firm runs under its own time limit, all
+# firms at once, so one slow site never holds up another or the fetch run.
+SEARCH_FIRM_TIME_LIMIT_SECS = 200   # per firm: list pages, then detail pages, then stop
+SEARCH_FIRM_TIMEOUT = 20.0          # per request
+SEARCH_FIRM_PAGE_DELAY = 2.0        # seconds between requests to the same host (plus jitter)
+SEARCH_FIRM_MAX_PAGES = 40          # list pages per firm per run when it paginates
+SEARCH_FIRM_MAX_DETAILS = 30        # detail pages per firm per run (new, gated postings only)
+SEARCH_FIRM_MAX_PAGE_BYTES = 3_000_000
+SEARCH_FIRM_MAX_DESCRIPTION_CHARS = 12_000
+SEARCH_FIRM_PDF_MODEL = "claude-haiku-4-5"   # reads a PDF position brief (new, gated postings only)
+SEARCH_FIRM_PDF_TIMEOUT = 60

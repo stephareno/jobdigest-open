@@ -11,11 +11,11 @@
   },
   "recorded": {
     "model": "claude-haiku-5-5",
-    "prompt_hash": "66e7e105ee3b03d5",
-    "raw": "{\"status\": \"none\", \"row\": null, \"confidence\": \"high\", \"reason\": \"This is a LinkedIn job alert listing several open roles (Affirm, SteerBridge, MANTECH, PenFed) with 'This company is actively hiring', which is a job recommendation, not a status update on any of the candidate's applications.\"}",
+    "prompt_hash": "ad5836a5f0c64034",
+    "raw": "{\"status\": \"none\", \"row\": null, \"activity\": \"none\", \"confidence\": \"high\", \"reason\": \"This is a LinkedIn job alert listing several open roles, which is a job recommendation rather than an employer exchange about Sam's candidacy.\"}",
     "usage": {
-      "input_tokens": 1849,
-      "output_tokens": 107
+      "input_tokens": 993,
+      "output_tokens": 81
     }
   }
 }
