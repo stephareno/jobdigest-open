@@ -11,11 +11,11 @@
   },
   "recorded": {
     "model": "claude-haiku-5-5",
-    "prompt_hash": "ad5836a5f0c64034",
-    "raw": "{\"status\": \"none\", \"row\": null, \"activity\": \"none\", \"confidence\": \"high\", \"reason\": \"This is a LinkedIn job alert listing several open roles, which is a job recommendation rather than an employer exchange about Sam's candidacy.\"}",
+    "prompt_hash": "5f85dfd3f175c64d",
+    "raw": "{\"status\": \"none\", \"row\": null, \"activity\": \"none\", \"confidence\": \"high\", \"reason\": \"This is a LinkedIn job alert listing several jobs, not a message from an employer about Sam's own application, so it does not change any application's status.\"}",
     "usage": {
       "input_tokens": 993,
-      "output_tokens": 81
+      "output_tokens": 79
     }
   }
 }

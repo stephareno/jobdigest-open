@@ -1,0 +1,21 @@
+{
+  "email": {
+    "subject": "Candidacy Status",
+    "from": "American Physical Society <mailer-noreply@applicantstack.com>",
+    "date": "Sun, 06 Dec 2026 19:32:52 +0000",
+    "body": "Dear Candidate:\n\n Thank you for applying for the Chief digital information officer (CDIO)\nposition with the American Physical Society. We appreciate the time and\neffort you took to consider our organization and this role.\n After careful review of your application, we’ve decided to move forward\nwith other candidates. We welcome you to apply for future opportunities\nwith us that you feel match your qualifications and interests.\n\n On behalf of the American Physical Society, we sincerely wish you the very\nbest in your job search and continued professional journey.\n\n--------------------\n\nCompany: American Physical Society\nJob: Chief digital information officer (CDIO)\n\n--------------------\nUnsubscribe"
+  },
+  "expected": {
+    "status": "Rejected",
+    "row": 742
+  },
+  "recorded": {
+    "model": "claude-haiku-5-5",
+    "prompt_hash": "aa35fb26ee9c7fb9",
+    "raw": "{\"status\": \"Rejected\", \"row\": 742, \"activity\": \"correspondence\", \"confidence\": \"high\", \"reason\": \"The employer says it has \\\"decided to move forward with other candidates\\\" after reviewing Sam's application for the CDIO role, which is a rejection decision.\"}",
+    "usage": {
+      "input_tokens": 334,
+      "output_tokens": 90
+    }
+  }
+}

@@ -11,11 +11,11 @@
   },
   "recorded": {
     "model": "claude-haiku-5-5",
-    "prompt_hash": "a703f6352f6c6362",
-    "raw": "{\"status\": \"Applied\", \"row\": 585, \"activity\": \"application\", \"confidence\": \"high\", \"reason\": \"The employer confirms receipt of the application for the IT Operating Unit Director position (\\\"Your application has been received\\\"), and the interview mention is hypothetical (\\\"You may be contacted... if your experience and qualifications are deemed a suitable match\\\").\"}",
+    "prompt_hash": "d36796e375fb0704",
+    "raw": "{\"status\": \"Applied\", \"row\": 585, \"activity\": \"application\", \"confidence\": \"high\", \"reason\": \"The email confirms receipt of Sam's application for the IT Operating Unit Director (IT@JH Client Technology Solutions) position and says it is pending review, with any interview contact only conditional.\"}",
     "usage": {
       "input_tokens": 526,
-      "output_tokens": 118
+      "output_tokens": 100
     }
   }
 }

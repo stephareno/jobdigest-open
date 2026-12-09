@@ -11,11 +11,11 @@
   },
   "recorded": {
     "model": "claude-haiku-5-5",
-    "prompt_hash": "cc042ba58bdbdfd0",
-    "raw": "{\"status\": \"Applied\", \"row\": 273, \"activity\": \"application\", \"confidence\": \"high\", \"reason\": \"The email says \\\"We received your application for Senior Director, IT Business Solutions & Delivery\\\", which confirms receipt of the application, and the hypothetical \\\"If you are not selected\\\" line does not make it a rejection.\"}",
+    "prompt_hash": "6a5b9c15590f4cf4",
+    "raw": "{\"status\": \"Applied\", \"row\": 273, \"activity\": \"application\", \"confidence\": \"medium\", \"reason\": \"Axon confirms it received Sam's application for Senior Director, IT Business Solutions & Delivery, though the job is listed on several rows and Row 273 is the one currently marked Rejected.\"}",
     "usage": {
       "input_tokens": 556,
-      "output_tokens": 107
+      "output_tokens": 101
     }
   }
 }

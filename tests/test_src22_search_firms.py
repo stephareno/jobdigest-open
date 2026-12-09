@@ -182,7 +182,7 @@ def test_no_firms_listed_does_nothing_quietly(capsys, monkeypatch):
 # ------------------------------------------------------------------ fetching
 
 def _detail(text):
-    return f"<html><body><nav>menu</nav><main>{text * 40}</main></body></html>"
+    return f"<html><body><nav>menu</nav><main>{text * 60}</main></body></html>"
 
 
 def _run(firms, handler, seen=(), monkeypatch=None, **kw):
@@ -270,7 +270,7 @@ def test_a_pdf_brief_is_read_by_one_model_call(monkeypatch):
     def fake_read_pdf(data, firm, url):
         calls.append(url)
         return {"title": "Chief Information Officer", "client": "Metropolitan Washington Airports Authority",
-                "location": "Washington, DC", "description": "Leads IT for both airports."}
+                "location": "Washington, DC", "description": "Leads IT for both airports. " * 20}
 
     monkeypatch.setattr(sf, "read_pdf", fake_read_pdf)
 
@@ -501,7 +501,7 @@ PENA = {"name": "Pena Search", "url": "https://www.penasearch.com/jm-ajax/get_li
 
 CALDWELL_JSON = json.dumps({"job_listings": [
     {"id": "1338", "job_title": "Chief Technology Officer", "location": "Toronto, ON, CA",
-     "region": None, "description": "<strong>Our client</strong> is a growing company.<br>Leads IT."},
+     "region": None, "description": "<strong>Our client</strong> is a growing company.<br>" + "Leads IT. " * 50},
     {"id": "1339", "job_title": "Tax Partner", "location": "None", "description": ""},
     {"title_missing": True, "id": "9"},
 ]})
@@ -670,3 +670,80 @@ def test_a_gated_posting_whose_page_says_the_search_is_over_is_dropped_before_sc
     assert r.closed == (1 if closed else 0)
     assert [p.title for p in r.gated] == ([] if closed else [r.gated[0].title])
     assert ("1 dropped as closed" in sf.summary_lines([r])[0]) == closed
+
+
+# ---- Follow-up 2: archived and empty postings; detail-page locations
+
+EXECSEARCHES = {"name": "ExecSearches (operations)", "kind": "board",
+                "url": "https://www.execsearches.com/nonprofit-jobs/operations/", "card": "ul.jobs li",
+                "client": "div.m", "split": {"from": "client", "sep": " · ", "to": ["client", "location"]}}
+EXECSEARCHES_LIST = """<ul class="jobs"><li><a href="/nonprofit-jobs/vp-it-easterseals-nh">
+  Vice President, Information Technology Infrastructure and Operations</a>
+  <div class="m">Easterseals New Hampshire · Manchester, NH</div></li></ul>"""
+# Trimmed from the real archived page (7 Dec 2026): no marker on the list card,
+# only on the posting page.
+EXECSEARCHES_ARCHIVED = """<html><body><main><p>Archived search</p>
+  <h1>Vice President, Information Technology Infrastructure and Operations, Manchester, NH: closed search</h1>
+  <p>This search has closed. This archived page is not a current vacancy and does not accept
+  applications for the old position.</p><p>The original job description is not reproduced here.</p>
+  <h2>Open elsewhere, same kind of role</h2><ul><li>Chief Information Officer, Concord, NH</li></ul>
+  </main></body></html>"""
+
+
+def _firm_handler(list_page, detail_page, status=200):
+    def handler(request):
+        if request.url.path == "/robots.txt":
+            return httpx.Response(404)
+        if request.url.path.endswith(("/operations/", "/Search", "/open-searches")):
+            return httpx.Response(200, text=list_page)
+        return httpx.Response(status, text=detail_page)
+    return handler
+
+
+@pytest.mark.parametrize("notice", ["This search has closed.", "This archived page is not a current vacancy."])
+def test_each_execsearches_archived_marker_alone_closes_the_posting(notice):
+    assert sf.CLOSED_RE.search(notice)
+
+
+def test_an_execsearches_archived_posting_is_dropped_before_scoring(monkeypatch):
+    (r,) = _run([EXECSEARCHES], _firm_handler(EXECSEARCHES_LIST, EXECSEARCHES_ARCHIVED), monkeypatch=monkeypatch)
+    assert r.closed == 1 and r.postings == []
+    assert "1 dropped as closed" in sf.summary_lines([r])[0]
+
+
+def test_a_posting_whose_page_has_no_description_is_dropped_not_scored(monkeypatch):
+    stub = "<html><body><main><h1>Vice President, IT</h1><p>Apply by email.</p></main></body></html>"
+    (r,) = _run([EXECSEARCHES], _firm_handler(EXECSEARCHES_LIST, stub), monkeypatch=monkeypatch)
+    assert r.no_description == 1 and r.gated == []
+    assert "1 dropped with no description" in sf.summary_lines([r])[0]
+
+
+def test_a_detail_page_that_fails_to_load_is_held_for_the_next_run_not_dropped(monkeypatch):
+    (r,) = _run([EXECSEARCHES], _firm_handler(EXECSEARCHES_LIST, "gone", status=404), monkeypatch=monkeypatch)
+    (p,) = r.gated
+    assert p.read == "error: http_404" and r.no_description == 0
+
+
+def test_a_json_list_description_too_short_to_score_sends_the_posting_to_its_detail_page():
+    data = json.dumps({"job_listings": [{"id": "7", "job_title": "Chief Information Officer",
+                                         "location": "Toronto", "description": "Confidential."}]})
+    (p,) = sf.parse_list(data, CALDWELL["url"], CALDWELL)
+    assert p.description == "" and p.read == ""
+
+
+IM = {"name": "Isaacson, Miller", "url": "https://www.imsearch.com/current-searches/open-searches",
+      "card": "article", "title": "h3", "client": "p",
+      "detail_location": {"css": "h2.hero__subtitle", "after": " | "}}
+IM_LIST = """<article><h3><a href="/open-searches/harvard-business-school/chief-information-officer">
+  Chief Information Officer</a></h3><p>Harvard Business School</p></article>"""
+IM_DETAIL = ("<html><body><main><h1 class='hero__title'>Chief Information Officer</h1>"
+             "<h2 class='hero__subtitle'>Harvard Business School | Boston, Massachusetts</h2>"
+             + "<p>HBS seeks a Chief Information Officer. </p>" * 20 + "</main></body></html>")
+
+
+def test_a_location_missing_from_the_card_is_read_from_the_detail_page(monkeypatch):
+    (r,) = _run([IM], _firm_handler(IM_LIST, IM_DETAIL), monkeypatch=monkeypatch)
+    (p,) = r.gated
+    assert (sf.employer_of(p), p.location) == ("Harvard Business School (via Isaacson, Miller)",
+                                               "Boston, Massachusetts")
+    assert sf.firm_problem({**IM, "detail_location": {"after": " | "}}).startswith("detail_location")

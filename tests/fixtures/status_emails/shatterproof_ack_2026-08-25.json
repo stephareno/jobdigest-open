@@ -11,11 +11,11 @@
   },
   "recorded": {
     "model": "claude-haiku-5-5",
-    "prompt_hash": "0717cce4521cf946",
-    "raw": "{\"status\": \"Applied\", \"row\": 552, \"activity\": \"application\", \"confidence\": \"high\", \"reason\": \"The email from Shatterproof says \\\"we've received your resume\\\" and \\\"Thank you for your interest in employment,\\\" confirming receipt of the application, with only a hypothetical \\\"if your qualifications match our needs, we will contact you\\\" about next steps.\"}",
+    "prompt_hash": "62cf334c64d1a7f1",
+    "raw": "{\"status\": \"Applied\", \"row\": 552, \"activity\": \"application\", \"confidence\": \"high\", \"reason\": \"The email confirms receipt of the resume (\\\"we've received your resume\\\") and says they will contact Sam if qualifications match, which is a hypothetical next step, so it is an acknowledgment of application rather than an interview invitation or rejection.\"}",
     "usage": {
       "input_tokens": 201,
-      "output_tokens": 118
+      "output_tokens": 114
     }
   }
 }

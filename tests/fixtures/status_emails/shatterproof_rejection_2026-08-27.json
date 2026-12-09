@@ -11,11 +11,11 @@
   },
   "recorded": {
     "model": "claude-haiku-5-5",
-    "prompt_hash": "8e8b0c3c2b297888",
-    "raw": "{\"status\": \"Rejected\", \"row\": 552, \"activity\": \"correspondence\", \"confidence\": \"high\", \"reason\": \"Shatterproof says \\\"we won't be moving forward with your candidacy at this time\\\" after \\\"tough decisions\\\" among qualified candidates, a decision already made about Sam's own application for the Vice President, Technology & Digital Strategy role.\"}",
+    "prompt_hash": "960348f6cfd870fe",
+    "raw": "{\"status\": \"Rejected\", \"row\": 552, \"activity\": \"correspondence\", \"confidence\": \"high\", \"reason\": \"The email from Shatterproof says \\\"we won't be moving forward with your candidacy at this time\\\" after choosing among \\\"a number of qualified candidates\\\", a decision about Sam's own candidacy for the Vice President, Technology & Digital Strategy role.\"}",
     "usage": {
       "input_tokens": 285,
-      "output_tokens": 120
+      "output_tokens": 124
     }
   }
 }

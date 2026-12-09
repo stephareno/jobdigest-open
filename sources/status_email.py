@@ -7,7 +7,7 @@
 # column of the matching row in the main index.
 #
 # TRK-11: each candidate email is read in full by Claude, which returns
-#   status      Rejected | Interviewing | Applied | none
+#   status      Rejected | Closed by company | Interviewing | Applied | none
 #   row         which candidate row the email is about, or none
 #   confidence  high | medium | low
 #   reason      one sentence
@@ -36,6 +36,13 @@
 # (the candidate passed): the scoring feedback loop reads Declined rows as their
 # preferences and must never learn from company rejections. Declined and
 # Closed are manual and never overwritten.
+#
+# Closed by company (DEL-12 follow-up, 9 Dec): the company stopped recruiting
+# for the role itself (no longer recruiting, closed, paused, cancelled, on
+# hold). It is written like Rejected (title match, high confidence) and may
+# replace any status below Rejected; once set, by hand or here, it is never
+# overwritten. "Chose other candidates" or "the position was filled" stays
+# Rejected.
 #
 # Re-processing the same email is a no-op (forward-only), so writes need no
 # per-message state (fixed 14-day lookback). Every Status written also writes
@@ -86,7 +93,7 @@ from config import (GMAIL_IMAP_SERVER, GMAIL_IMAP_PORT, STATUS_EMAIL_MODEL,
                     STATUS_EMAIL_MAX_BODY_CHARS, STATUS_EMAIL_MAX_ROWS,
                     STATUS_EMAIL_DRY_RUN_DAYS, STATUS_EMAIL_THINKING,
                     STATUS_EMAIL_MAX_IN_FLIGHT, STATUS_EMAIL_CACHE_FILE,
-                    ACTIVITY_LOG_FILE)
+                    ACTIVITY_LOG_FILE, STATUS_CLOSED_BY_COMPANY)
 import profile_loader
 import sheets
 from sheet_dates import parse_sheet_date
@@ -100,8 +107,11 @@ LOOKBACK_DAYS = 14
 STATUS_RECEIVED = "Applied"
 STATUS_INTERVIEW = "Interviewing"
 STATUS_REJECTED = "Rejected"
+STATUS_CLOSED = STATUS_CLOSED_BY_COMPANY   # "Closed by company"
 STATUS_NONE = "none"
-STATUSES = (STATUS_REJECTED, STATUS_INTERVIEW, STATUS_RECEIVED, STATUS_NONE)
+STATUSES = (STATUS_REJECTED, STATUS_CLOSED, STATUS_INTERVIEW, STATUS_RECEIVED, STATUS_NONE)
+# Terminal statuses the email itself ends: written only on a company + title match.
+FINAL_STATUSES = (STATUS_REJECTED, STATUS_CLOSED)
 CONFIDENCES = ("high", "medium", "low")
 CONFIDENCE_TO_WRITE = "high"
 
@@ -121,13 +131,21 @@ ACTIVITY_LOG_KEEP_DAYS = 35
 # never overwritten (absent from the map on purpose).
 _RANK = {"": 0, "New": 0, "No action taken": 0, "Interested": 1,
          "Applied": 2, "Interviewing": 3, "Rejected": 4}
+# As a status to write, Closed by company ranks with Rejected: it replaces
+# anything below Rejected and never Rejected itself. As a row's current
+# status it is absent from _RANK (99), so nothing ever overwrites it.
+_TARGET_RANK = {**_RANK, STATUS_CLOSED: _RANK["Rejected"]}
+
+
+def target_rank(status):
+    return _TARGET_RANK.get(status, 0)
 
 MAX_TOKENS = 300
 
 _SYSTEM_PROMPT_TEMPLATE = """You read one email from <<NAME>>'s inbox and decide whether it changes
 the status of one of <<POS>> job applications. Return ONLY valid JSON, no prose, no
 markdown fences:
-{"status": "Rejected" | "Interviewing" | "Applied" | "none",
+{"status": "Rejected" | "Closed by company" | "Interviewing" | "Applied" | "none",
  "row": <the row number from the candidate list, or null>,
  "activity": "application" | "assessment" | "scheduling" | "interview" | "correspondence" | "none",
  "confidence": "high" | "medium" | "low",
@@ -139,6 +157,11 @@ Statuses:
   proceed or move forward with other candidates, no longer under
   consideration, the position <<SUBJ>> applied for was filled. A rejection must be
   about <<POS>> own application, said as a decision already made.
+- Closed by company: the employer says it is no longer recruiting for the
+  role itself: the position is closed, paused, cancelled, on hold or no
+  longer being filled. This is about the role, not a choice between
+  candidates. If the email says they chose, selected or moved forward with
+  other candidates, or the position was filled, it is "Rejected".
 - Interviewing: the employer invites <<OBJ>> to an interview, phone screen or
   recruiter call, asks <<OBJ>> to pick or schedule a time, or confirms one.
 - Applied: the employer confirms it received <<POS>> application or resume.
@@ -436,8 +459,8 @@ def activity_entry(result, fields):
     job = result.get("job")
     if job is None or result["confidence"] not in ACTIVITY_CONFIDENCES:
         return None
-    if result["status"] == STATUS_REJECTED:
-        return None   # the weekly summary counts rejections on their own
+    if result["status"] in FINAL_STATUSES:
+        return None   # the weekly summary shows rejections and closures on their own
     activity = result.get("activity", ACTIVITY_NONE)
     if activity == ACTIVITY_NONE:
         activity = {STATUS_RECEIVED: ACTIVITY_APPLICATION,
@@ -505,8 +528,8 @@ def decide(result, text):
         return [], "no single candidate row"
     if result["confidence"] != CONFIDENCE_TO_WRITE:
         return [], f"confidence {result['confidence']}"
-    if status == STATUS_REJECTED and not title_matched(text, job):
-        return [], "Rejected, but row was not matched by company + title"
+    if status in FINAL_STATUSES and not title_matched(text, job):
+        return [], f"{status}, but row was not matched by company + title"
     engaged = [r for r in job["rows"] if _rank(r) >= 1]
     if not engaged and not title_matched(text, job):
         # A row nobody has acted on, named only by company: the company name
@@ -680,9 +703,10 @@ def check_status_emails(dry_run=False, lookback_days=LOOKBACK_DAYS):
             continue
         for row in write_rows:
             current = updates[row["row"]]["new"] if row["row"] in updates else row["status"]
-            if _RANK.get(target, 0) <= _RANK.get(current, 99):
+            if target_rank(target) <= _RANK.get(current, 99):
                 # Not a forward transition (or current status is manual/terminal
-                # like Declined/Closed, which rank as 99) — leave it alone.
+                # like Declined, Closed or Closed by company, which rank as 99)
+                # — leave it alone.
                 print(f"[StatusEmail] SKIP Row {row['row']} ({_row_desc(row)}): "
                       f"already {current or 'New'}, email says {target}")
                 continue

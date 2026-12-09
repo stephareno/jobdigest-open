@@ -11,11 +11,11 @@
   },
   "recorded": {
     "model": "claude-haiku-5-5",
-    "prompt_hash": "254ad1bce8a09c1e",
-    "raw": "{\"status\": \"Applied\", \"row\": 314, \"activity\": \"application\", \"confidence\": \"high\", \"reason\": \"The Chronograph email says \\\"We have received your application\\\" for the Head of Information Security & IT role, with only hypothetical language about future contact (\\\"we'll reach out if your experience and profile is a fit\\\"), so it confirms receipt and is not a rejection or interview invite.\"}",
+    "prompt_hash": "00ff786702094b60",
+    "raw": "{\"status\": \"Applied\", \"row\": 314, \"activity\": \"application\", \"confidence\": \"high\", \"reason\": \"The email confirms receipt of the application (\\\"We have received your application\\\") and only describes possible future outcomes, so it is an acknowledgment of applying, not a rejection or invitation.\"}",
     "usage": {
       "input_tokens": 248,
-      "output_tokens": 125
+      "output_tokens": 95
     }
   }
 }

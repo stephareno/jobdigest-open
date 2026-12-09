@@ -74,10 +74,13 @@ DETAIL_MIN_CHARS = 400    # a detail-page container with less than this is not t
 
 # A detail page saying the search is over. Gated postings whose page says so
 # are dropped before scoring, whatever the list page showed. Phrases are
-# exact so "Open until filled" never matches.
+# exact so "Open until filled" never matches. ExecSearches keeps archived
+# postings on its lists with no marker; the posting page says "This search
+# has closed" and "This archived page is not a current vacancy".
 CLOSED_RE = re.compile(
-    r"no longer accepting applications|this search (?:is|has been) (?:now )?"
-    r"(?:closed|(?:successfully )?completed)|position (?:has been )?filled\b|application closed",
+    r"no longer accepting applications|this search (?:is|has been|has) (?:now )?"
+    r"(?:closed|(?:successfully )?completed)|position (?:has been )?filled\b|application closed|"
+    r"archived page is not a current vacancy",
     re.I)
 
 # Keys a firm entry may carry. `name`, `url` and `card` are required.
@@ -97,6 +100,8 @@ FIRM_KEYS = {
     "unnamed_client",  # True: the firm never names clients (Charles Aris); every posting is Confidential
     "pages",         # {"param": "page", "first": 1, "max": 40}: further list pages, stopped by the first that adds nothing
     "detail_text",   # CSS selector for the description on the detail page (default: main, article, body)
+    "detail_location",  # CSS selector for the location on the detail page, read when the card has none;
+                        # {"css": "h2.hero__subtitle", "after": " | "} keeps the text after the last " | "
     "detail_client",  # CSS selector for the client on the detail page; "jsonld" = the page's
                       # JSON-LD JobPosting hiringOrganization.name (never the firm itself)
     "drop_params",   # query parameters to strip from posting links (a per-fetch token such as pcr-id)
@@ -171,6 +176,10 @@ def firm_problem(entry: Any) -> str:
     pages = entry.get("pages")
     if pages is not None and (not isinstance(pages, dict) or not pages.get("param")):
         return "pages needs a param"
+    dloc = entry.get("detail_location")
+    if dloc is not None and not (isinstance(dloc, str) and dloc.strip()
+                                 or isinstance(dloc, dict) and dloc.get("css")):
+        return "detail_location needs a CSS selector or {css, after}"
     split = entry.get("split")
     if split is not None and not (isinstance(split, dict) and split.get("from") and split.get("sep")
                                   and isinstance(split.get("to"), list) and len(split["to"]) == 2
@@ -330,6 +339,8 @@ def parse_items(data: Any, base_url: str, firm: dict[str, Any]) -> list[Posting]
             continue
         seen.add(url)
         description = _html_text(str(_dig(item, spec["description"]) or "")) if spec.get("description") else ""
+        if len(description) < DETAIL_MIN_CHARS:
+            description = ""                          # too short to score on; the detail page decides
         out.append(Posting(firm=firm["name"], title=fields["title"], client=fields["client"],
                            location=fields["location"], url=url, kind=firm.get("kind", "firm"),
                            description=description[:config.SEARCH_FIRM_MAX_DESCRIPTION_CHARS],
@@ -399,6 +410,7 @@ class FirmResult:
     details_skipped: int = 0
     pdf_calls: int = 0
     closed: int = 0           # gated postings dropped because the detail page says the search is over
+    no_description: int = 0   # gated postings dropped because their page carried no description
 
     @property
     def gated(self) -> list[Posting]:
@@ -452,6 +464,16 @@ def _jsonld_posting(soup) -> dict[str, Any]:
             if kind == "JobPosting" or (isinstance(kind, list) and "JobPosting" in kind):
                 return node
     return {}
+
+
+def _detail_location(soup, rule) -> str:
+    """The location a firm's detail page shows: "Harvard Business School |
+    Boston, Massachusetts" with {"after": " | "} gives "Boston, Massachusetts"."""
+    css, after = (rule, "") if isinstance(rule, str) else (rule["css"], rule.get("after", ""))
+    text = _select_text(soup, css)
+    if after:
+        text = _clean(text.rpartition(after)[2]) if after in text else ""
+    return text
 
 
 def _jsonld_location(posting: dict[str, Any]) -> str:
@@ -517,6 +539,8 @@ async def read_detail(client: httpx.AsyncClient, p: Posting, firm: dict[str, Any
     if not text and len(_html_text(str(posting_ld.get("description") or ""))) >= DETAIL_MIN_CHARS:
         text = _html_text(str(posting_ld["description"]))
     p.description = (text or visible_text(html))[:config.SEARCH_FIRM_MAX_DESCRIPTION_CHARS]
+    if not p.location and firm.get("detail_location"):
+        p.location = _detail_location(soup, firm["detail_location"])
     if not p.location:
         p.location = _jsonld_location(posting_ld)
     p.read = "html"
@@ -582,10 +606,18 @@ async def read_firm(client: httpx.AsyncClient, firm: dict[str, Any], throttle: H
             settle_employer(p, firm)                  # the client the detail page supplied, or none
         # A title read from the brief is gated again.
         p.passed_gate = _title_passes(p.title)
+        # A page that loads but carries no description (an archived stub, a
+        # script shell) is never scored on its title alone.
+        if p.read in ("html", "pdf") and len(p.description.strip()) < DETAIL_MIN_CHARS:
+            p.read = "no description"
     closed = [p for p in result.postings if p.closed]
     if closed:
         result.closed = len(closed)
         result.postings = [p for p in result.postings if not p.closed]
+    empty = [p for p in result.postings if p.read == "no description"]
+    if empty:
+        result.no_description = len(empty)
+        result.postings = [p for p in result.postings if p.read != "no description"]
     result.note = result.note or "ok"
     result.seconds = round(loop.time() - started, 1)
     return result
@@ -674,7 +706,8 @@ def summary_lines(results: list[FirmResult]) -> list[str]:
         lines.append(f"[SearchFirms] {r.name}: {len(r.postings)} postings, {len(r.gated)} passed the title gate, "
                      f"{r.details_read} detail pages read ({r.pdf_calls} PDF), {r.details_seen} already seen"
                      f"{f', {r.details_skipped} left for the next run' if r.details_skipped else ''}"
-                     f"{f', {r.closed} dropped as closed' if r.closed else ''}; "
+                     f"{f', {r.closed} dropped as closed' if r.closed else ''}"
+                     f"{f', {r.no_description} dropped with no description' if r.no_description else ''}; "
                      f"{r.pages} list pages in {r.seconds}s; {r.note}")
     return lines
 

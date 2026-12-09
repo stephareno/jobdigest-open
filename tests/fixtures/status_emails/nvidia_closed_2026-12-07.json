@@ -1,0 +1,21 @@
+{
+  "email": {
+    "subject": "Thank you from NVIDIA",
+    "from": "NVIDIA HR <nvidia@myworkday.com>",
+    "date": "Mon, 7 Dec 2026 08:12:13 +0000",
+    "body": "| |\n\n| |\n| |\n\n| |\n| Dear Candidate - Thank you for your interest in working at NVIDIA. We are reaching out to inform you that we are no longer recruiting for the JR2027359 Director, IT role. We are always hiring and hope you’ll continue to explore opportunities with us as they become available. We appreciate your passion for NVIDIA and wish you the best in your job search. Best Regards, The NVIDIA Recruiting Team This email is only intended to address the status of your application for JR2027359 Director, IT . If you have other applications in process or are currently interviewing for other positions, this is not a representation of your status for those roles. |\n\n| |\n| [*NVIDIA Applicant Privacy Policy*](https://www.nvidia.com/en-us/about-nvidia/careers/applicant-privacy-policy/) |\n\n| |\n| This email was intended for candidate@example.com |"
+  },
+  "expected": {
+    "status": "Closed by company",
+    "row": 1010
+  },
+  "recorded": {
+    "model": "claude-haiku-5-5",
+    "prompt_hash": "26eb4cfbf8143418",
+    "raw": "{\"status\": \"Closed by company\", \"row\": 1010, \"activity\": \"correspondence\", \"confidence\": \"high\", \"reason\": \"NVIDIA HR says \\\"we are no longer recruiting for the JR2027359 Director, IT role\\\", so the position itself is no longer being filled.\"}",
+    "usage": {
+      "input_tokens": 409,
+      "output_tokens": 93
+    }
+  }
+}

@@ -11,7 +11,7 @@
   },
   "recorded": {
     "model": "claude-haiku-5-5",
-    "prompt_hash": "da5d64d561d267be",
+    "prompt_hash": "c5d79c244eceddbe",
     "raw": "{\"status\": \"Rejected\", \"row\": 400, \"activity\": \"correspondence\", \"confidence\": \"high\", \"reason\": \"Cape's hiring team says after careful consideration 'there isn't a fit at this time, and we will not be moving forward with your candidacy' for the CISO role.\"}",
     "usage": {
       "input_tokens": 267,
