@@ -18,9 +18,11 @@ import export_public as ep  # noqa: E402
 # Staged at docs/public/README.md in v2; shipped at the root of the export.
 README_PATH = next(p for p in (ROOT / "docs" / "public" / "README.md", ROOT / "README.md") if p.exists())
 # The note, with the maintainer's name left out so this file passes the scrub too.
-NOTE = ("I'm {name}, an IT executive between roles. I built this for my own search and then "
-        "made it public because the problem isn't unique. If it helps you find something good, I'd love "
-        "to hear about it on {link}. And if you're hiring, feel free to say hello, too :)")
+NOTE = ("I'm {name}, a tech executive who came up through IT and security. I like building "
+        "technology into the way people already work, instead of bolting it on top. I built this for "
+        "myself and figured others may find it useful. If it helps you find something "
+        "good, I'd love to hear about it on {link}. And if you're working on something interesting, feel "
+        "free to say hello, too :)")
 
 
 def _name() -> str:

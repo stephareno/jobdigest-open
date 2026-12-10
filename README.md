@@ -114,7 +114,7 @@ Edit `profile.yaml` (every field is commented), run `python main.py profile-chec
 
 ## About
 
-I'm Stephanie Carter, an IT executive between roles. I built this for my own search and then made it public because the problem isn't unique. If it helps you find something good, I'd love to hear about it on [LinkedIn](https://www.linkedin.com/in/stephanie-carter-665737b2/). And if you're hiring, feel free to say hello, too :)
+I'm Stephanie Carter, a tech executive who came up through IT and security. I like building technology into the way people already work, instead of bolting it on top. I built this for myself and figured others may find it useful. If it helps you find something good, I'd love to hear about it on [LinkedIn](https://www.linkedin.com/in/stephanie-carter-665737b2/). And if you're working on something interesting, feel free to say hello, too :)
 
 ## License
 
